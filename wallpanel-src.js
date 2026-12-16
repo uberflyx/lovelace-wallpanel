@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.4";
+const version = "4.70.0-uberflyx.5";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7026,11 +7026,7 @@ class WallpanelSettingsCard extends HTMLElement {
 		this.shadowRoot.replaceChildren(style, card);
 	}
 
-	// The settings are often edited on another device than the wall panel.
 	getScreenSizeHint() {
-		if (this.cardConfig.screen_size) {
-			return `The panel is ${String(this.cardConfig.screen_size).replace(/\s*x\s*/i, " × ")} pixels.`;
-		}
 		const [width, height] = [screen.width, screen.height].map((size) => Math.round(size * devicePixelRatio));
 		return `This device is ${width} × ${height} pixels.`;
 	}

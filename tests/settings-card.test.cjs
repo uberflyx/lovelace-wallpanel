@@ -186,10 +186,9 @@ test("the settings are not loaded for other users", async () => {
 	assert.match(card.message.textContent, /Only administrators/);
 });
 
-test("the picture hint shows the screen size", () => {
-	const hint = (cardConfig) => createCard({ panel: {} }, { cardConfig }).card.form.computeHelper({ name: "media" });
-	assert.match(hint({}), /This device is 720 × 480 pixels\.$/);
-	assert.match(hint({ screen_size: "800x480" }), /The panel is 800 × 480 pixels\.$/);
+test("the picture hint shows the screen size of the device", () => {
+	const { card } = createCard({ panel: {} });
+	assert.match(card.form.computeHelper({ name: "media" }), /This device is 720 × 480 pixels\.$/);
 });
 
 test("a card without dashboards is refused", () => {

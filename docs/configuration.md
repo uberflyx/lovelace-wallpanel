@@ -198,8 +198,8 @@ profile: user.kitchen
 | `dashboards` | Required list of dashboard URL paths. The card shows the settings of the first dashboard and saves them to all of them. |
 | `profile` | [Profile](#profiles) to edit. Without it, the card edits the main configuration. |
 | `title` | Card title. |
-| `screen_size` | Screen size of the wall panel, for example `800x480`. It is shown as a hint for choosing a picture. Without it, the card shows the size of the device it is opened on. |
 
+Open the card on the wall panel to see its screen size below the picture field.
 The card changes only the options it shows and keeps the rest of the configuration. Dashboards in YAML mode cannot be saved.
 
 ## URL query parameters

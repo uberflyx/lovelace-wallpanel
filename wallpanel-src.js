@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.2";
+const version = "4.70.0-uberflyx.3";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7000,6 +7000,7 @@ class WallpanelSettingsCard extends HTMLElement {
 		this.message.hidden = true;
 		this.form = document.createElement("ha-form");
 		this.form.hidden = true;
+		this.form.schema = [];
 		this.form.computeLabel = (field) => settingsCardFields[field.name].label;
 		this.form.computeHelper = (field) => settingsCardFields[field.name].helper;
 		this.form.computeError = (error) => error;

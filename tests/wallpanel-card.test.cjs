@@ -25,8 +25,8 @@ class Element {
 	append(...children) {
 		this.children.push(...children);
 	}
-	replaceChildren(...children) {
-		this.children = children;
+	set textContent(text) {
+		this.children = text ? [text] : [];
 	}
 	appendChild(child) {
 		this.children.push(child);

@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.9";
+const version = "4.70.0-uberflyx.10";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7171,7 +7171,9 @@ class WallpanelCard extends HTMLElement {
 			});
 		}
 		card.append(iconElement, text);
-		this.shadowRoot.replaceChildren(style, card);
+		// replaceChildren() is not available before Chrome 86
+		this.shadowRoot.textContent = "";
+		this.shadowRoot.append(style, card);
 	}
 
 	start() {

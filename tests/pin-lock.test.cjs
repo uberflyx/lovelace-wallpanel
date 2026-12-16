@@ -1,0 +1,359 @@
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { pathToFileURL } = require("node:url");
+
+const chromium = process.env.CHROMIUM_BIN || "chromium";
+const available = spawnSync(chromium, ["--version"], { encoding: "utf8" });
+const source = fs.readFileSync(path.join(__dirname, "../wallpanel-src.js"), "utf8");
+const skip =
+	available.error?.code === "ENOENT" ? "Install Chromium or set CHROMIUM_BIN to run browser interaction tests" : false;
+
+// Loads the complete WallPanel source into a minimal stand-in for the Home Assistant
+// frontend. Each phase is a separate page load in the same browser profile.
+function page(wallpanelConfig, script) {
+	return `<!doctype html>
+<body>
+<button id="dashboard" style="position:fixed;inset:0;width:100%;height:100%">Dashboard</button>
+<home-assistant></home-assistant>
+<pre id="result"></pre>
+<script>
+customElements.define("hui-view-container", class extends HTMLElement {});
+customElements.define("hui-view", class extends HTMLElement {});
+const ha = document.querySelector("home-assistant");
+const serviceCalls = [];
+ha.hass = {
+  states: { "input_boolean.screensaver": { state: "off", last_changed: new Date(0).toISOString() } },
+  user: { id: "1", username: "panel", name: "Panel" },
+  connection: { subscribeEvents() {} },
+  callService: async (domain, service, data) => { serviceCalls.push(domain + "." + service); }
+};
+ha.provideHass = () => {};
+const main = document.createElement("home-assistant-main");
+ha.attachShadow({ mode: "open" }).appendChild(main);
+const panelLovelace = document.createElement("ha-panel-lovelace");
+main.attachShadow({ mode: "open" }).appendChild(panelLovelace);
+const dashboard = { wallpanel: Object.assign({
+  enabled: true, show_images: false, idle_time: 0, wait_for_browser_mod_time: 0, alert_errors: false,
+  control_reactivation_time: 0, fade_out_time_interaction: 0, screensaver_buttons: [],
+  screensaver_entity: "input_boolean.screensaver"
+}, ${JSON.stringify(wallpanelConfig)}) };
+panelLovelace.lovelace = { config: dashboard, rawConfig: dashboard };
+const consoleText = [];
+for (const level of ["debug", "info", "warn", "error"]) {
+  console[level] = (...args) => consoleText.push(args.map((arg) => {
+    try { return typeof arg === "string" ? arg : JSON.stringify(arg); } catch { return String(arg); }
+  }).join(" "));
+}
+let dashboardClicks = 0;
+document.getElementById("dashboard").onclick = () => dashboardClicks++;
+let checks = 0;
+function check(condition, message) {
+  checks++;
+  if (!condition) throw new Error(message);
+}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function targetAt(x, y) {
+  let target = document.elementFromPoint(x, y);
+  while (target?.shadowRoot) {
+    const inner = target.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === target) break;
+    target = inner;
+  }
+  return target;
+}
+function touch(type, target, x, y) {
+  const point = new Touch({ identifier: 1, target, clientX: x, clientY: y });
+  return target.dispatchEvent(new TouchEvent(type, {
+    bubbles: true, composed: true, cancelable: true,
+    touches: type === "touchstart" ? [point] : [], changedTouches: [point]
+  }));
+}
+// A tap as a browser sends it: the click only follows if touchend was not cancelled.
+function tapAt(x, y) {
+  const target = targetAt(x, y);
+  touch("touchstart", target, x, y);
+  if (touch("touchend", target, x, y)) {
+    target.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, composed: true, cancelable: true, detail: 1, clientX: x, clientY: y
+    }));
+  }
+  return target;
+}
+const tapScreen = () => tapAt(innerWidth / 2, innerHeight / 3);
+function tapKey(key) {
+  const rect = wallpanel.pinKeys.querySelector('[data-key="' + key + '"]').getBoundingClientRect();
+  const target = tapAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  return target?.dataset?.key === key;
+}
+const enter = (pin) => [...pin].forEach((digit) => check(tapKey(digit), "Key " + digit + " receives the tap"));
+const press = (key) => !document.body.dispatchEvent(new KeyboardEvent("keydown", {
+  key, bubbles: true, composed: true, cancelable: true
+}));
+const locked = () => wallpanel.screensaverRunning() && !wallpanel.hasAttribute("inert") &&
+  wallpanel.style.visibility === "visible" && targetAt(innerWidth / 2, innerHeight / 2)?.id !== "dashboard";
+</script>
+<script>
+${source.replace(/<\/script/g, "<\\/script")}
+</script>
+<script>
+(async () => {
+  await wait(300);
+  check(wallpanel, "WallPanel started");
+  ${script}
+  document.getElementById("result").textContent = "PASS " + checks + " browser checks";
+})().catch((error) => {
+  document.getElementById("result").textContent = "FAIL " + error.stack;
+});
+</script>`;
+}
+
+function runPhases(...phases) {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "wallpanel-pin-"));
+	try {
+		const file = path.join(directory, "test.html");
+		phases.forEach(([config, script, query = ""], index) => {
+			fs.writeFileSync(file, page(config, script));
+			const result = spawnSync(
+				chromium,
+				[
+					"--headless",
+					"--no-sandbox",
+					"--disable-gpu",
+					"--disable-background-networking",
+					"--no-first-run",
+					"--no-default-browser-check",
+					"--disable-extensions",
+					"--window-size=720,720",
+					`--user-data-dir=${path.join(directory, "profile")}`,
+					"--virtual-time-budget=60000",
+					"--dump-dom",
+					pathToFileURL(file).href + query
+				],
+				{ encoding: "utf8", timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
+			);
+			assert.equal(result.status, 0, result.stderr || result.error?.message);
+			const output = result.stdout.match(/<pre id="result">([\s\S]*?)<\/pre>/)?.[1];
+			assert.match(output || "", /^PASS \d+ browser checks$/, `Phase ${index + 1}: ${output || result.stderr}`);
+		});
+	} finally {
+		try {
+			fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		} catch {
+			// Windows may keep profile files open after the browser exits.
+		}
+	}
+}
+
+test("without a PIN a tap still ends the screensaver", { skip }, () => {
+	runPhases([
+		{},
+		`
+  await wallpanel.startScreensaver();
+  check(locked(), "Screensaver covers the dashboard");
+  tapScreen();
+  check(!wallpanel.screensaverRunning() && wallpanel.hasAttribute("inert"), "Tap returns to the dashboard");
+  check(dashboardClicks === 0, "The dismissing tap does not reach the dashboard");
+  await wallpanel.startScreensaver();
+  wallpanel.stopScreensaver();
+  check(!wallpanel.screensaverRunning(), "The stop API works");
+`
+	]);
+});
+
+test("only the correct PIN ends a locked screensaver", { skip }, () => {
+	runPhases([
+		{ pin: "0482", pin_title: "PIN, please", pin_pad_timeout: 5 },
+		`
+  await wallpanel.startScreensaver();
+  check(locked() && !wallpanel.pinPadVisible(), "The PIN pad stays hidden until a tap");
+  tapScreen();
+  check(locked() && wallpanel.pinPadVisible(), "A tap shows the PIN pad");
+  check(wallpanel.pinTitle.textContent === "PIN, please", "The title is configurable");
+  enter("1111");
+  check(locked() && wallpanel.pinPadVisible(), "A wrong PIN does not unlock");
+  enter("04");
+  tapKey("Backspace");
+  check(wallpanel.pinEntry === "0", "Delete removes one digit");
+  enter("48");
+  tapKey("Escape");
+  check(locked() && !wallpanel.pinPadVisible(), "Cancel returns to the screensaver");
+  tapScreen();
+  check(wallpanel.pinEntry === "", "A cancelled entry is discarded");
+  tapAt(8, 8);
+  check(locked() && !wallpanel.pinPadVisible(), "A tap beside the keys closes the PIN pad");
+  tapScreen();
+  enter("0");
+  await wait(5500);
+  check(locked() && !wallpanel.pinPadVisible(), "The PIN pad times out");
+  tapScreen();
+  enter("0482");
+  check(!wallpanel.screensaverRunning() && wallpanel.hasAttribute("inert"), "The correct PIN unlocks");
+  check(dashboardClicks === 0, "No tap reaches the dashboard while locked");
+  await wait(50);
+  tapAt(innerWidth / 2, innerHeight / 2);
+  check(dashboardClicks === 1, "The dashboard works after unlocking");
+`
+	]);
+});
+
+test("the PIN pad and the screensaver fade in and out", { skip }, () => {
+	runPhases([
+		{ pin: "0482", fade_in_time: 0, fade_out_time_interaction: 1 },
+		`
+  const opacity = (element) => Number(getComputedStyle(element).opacity);
+  await wallpanel.startScreensaver();
+  tapScreen();
+  await wait(100);
+  check(opacity(wallpanel.pinPad) > 0 && opacity(wallpanel.pinPad) < 1, "The PIN pad fades in");
+  await wait(400);
+  check(opacity(wallpanel.pinPad) === 1, "The PIN pad is fully visible");
+  enter("0482");
+  await wait(400);
+  check(opacity(wallpanel) > 0 && opacity(wallpanel) < 1, "The screensaver fades out");
+  check(getComputedStyle(wallpanel).visibility === "visible", "The background stays visible while fading out");
+  await wait(900);
+  check(getComputedStyle(wallpanel).visibility === "hidden", "The screensaver is hidden after the fade-out");
+`
+	]);
+});
+
+test("a keyboard can enter the PIN but not reach the dashboard", { skip }, () => {
+	runPhases([
+		{ pin: "0482", stop_screensaver_on_key_down: false },
+		`
+  let shortcuts = 0;
+  window.addEventListener("keydown", () => shortcuts++);
+  await wallpanel.startScreensaver();
+  check(press("e") && shortcuts === 0, "Home Assistant shortcuts are blocked while locked");
+  tapScreen();
+  check(press("c") && shortcuts === 0, "Home Assistant shortcuts are blocked on the PIN pad");
+  ["0", "4", "8", "2"].forEach(press);
+  check(!wallpanel.screensaverRunning(), "Digits typed on a keyboard unlock");
+`
+	]);
+});
+
+test("nothing but the PIN ends the lock", { skip }, () => {
+	runPhases([
+		{ pin: "0482" },
+		`
+  await wallpanel.startScreensaver();
+  wallpanel.stopScreensaver();
+  check(locked(), "The stop API does not unlock");
+  wallpanel.executeCommand("stop");
+  check(locked(), "The stop command does not unlock");
+  wallpanel.motionDetected();
+  check(locked(), "Motion does not unlock");
+  serviceCalls.length = 0;
+  ha.hass.states["input_boolean.screensaver"] = { state: "off", last_changed: new Date(Date.now() + 1000).toISOString() };
+  wallpanel.hass = ha.hass;
+  await wait(100);
+  check(locked(), "Turning the screensaver entity off does not unlock");
+  check(serviceCalls.includes("input_boolean.turn_on"), "The screensaver entity is corrected");
+  wallpanel.performScreensaverButtonAction({ action: "stop-screensaver" }, Date.now());
+  check(locked() && wallpanel.pinPadVisible(), "An exit button asks for the PIN");
+  wallpanel.hidePinPad();
+
+  // Navigate back to another dashboard that has no WallPanel configuration.
+  panelLovelace.lovelace = { config: {}, rawConfig: {} };
+  activePanel = "somewhere-else";
+  currentLocation = null;
+  locationChanged();
+  await wait(1500);
+  check(!config.enabled, "The other dashboard has no WallPanel configuration");
+  check(locked(), "Navigating to another dashboard does not unlock");
+  await wallpanel.startScreensaver();
+  check(locked(), "Starting again does not break the lock");
+  tapScreen();
+  enter("0482");
+  check(!wallpanel.screensaverRunning(), "The PIN still unlocks after navigating");
+`
+	]);
+});
+
+test("repeated wrong PINs delay the next attempt", { skip }, () => {
+	runPhases([
+		{ pin: "0482" },
+		`
+  await wallpanel.startScreensaver();
+  tapScreen();
+  for (let i = 0; i < 5; i++) enter("9999");
+  check(wallpanel.getPinWait() > 25000, "Five wrong PINs start a delay");
+  check([...wallpanel.pinKeys.children].every((key) => key.disabled === (key.dataset.key !== "Escape")),
+    "The digits are disabled during the delay");
+  ["0", "4", "8", "2"].forEach(press);
+  check(locked(), "The correct PIN is refused during the delay");
+  wallpanel.savePinState({ retryAt: Date.now() + 999999999 });
+  check(wallpanel.getPinWait() === 0, "A changed clock cannot lock the panel for days");
+  wallpanel.hidePinPad();
+  tapScreen();
+  enter("0482");
+  check(!wallpanel.screensaverRunning() && wallpanel.getPinState().failures === 0, "The PIN works after the delay");
+`
+	]);
+});
+
+test("the lock and the delay survive a page reload", { skip }, () => {
+	const pin = { pin: "0482" };
+	runPhases(
+		[
+			pin,
+			`check(!wallpanel.screensaverRunning(), "Starts unlocked"); await wallpanel.startScreensaver(); tapScreen();
+  for (let i = 0; i < 5; i++) enter("9999");`
+		],
+		[
+			pin,
+			`check(locked(), "Locked again after a reload"); check(wallpanel.getPinWait() > 0, "Delay is kept");
+  wallpanel.savePinState({ retryAt: 0 });`
+		],
+		[
+			pin,
+			`check(locked(), "URL parameters do not remove the PIN"); tapScreen(); enter("0482");
+  check(!wallpanel.screensaverRunning(), "Unlocked");`,
+			"?wp_pin=1234"
+		],
+		[
+			pin,
+			`check(!wallpanel.screensaverRunning(), "Stays unlocked after a reload"); await wallpanel.startScreensaver();`
+		],
+		[
+			{},
+			`check(!wallpanel.screensaverRunning(), "Removing the PIN from the config and reloading unlocks");
+  check(wallpanel.getPinState().locked === false, "The stored lock is cleared");`
+		]
+	);
+});
+
+test("the PIN does not appear in the config object, logs or debug box", { skip }, () => {
+	runPhases([
+		{ pin: "048213", debug: true, log_level_console: "debug", profiles: { "user.panel": { pin: "975310" } } },
+		`
+  await wallpanel.startScreensaver();
+  wallpanel.updateScreensaver();
+  check(configuredPin === "975310", "A user profile can set the PIN");
+  for (const pin of ["048213", "975310"]) {
+    check(!wallpanel.debugBox.innerHTML.includes(pin), "The debug box hides the PIN");
+    check(!consoleText.some((text) => text.includes(pin)), "The console hides the PIN");
+    check(!JSON.stringify(logger.messages).includes(pin), "The downloadable log hides the PIN");
+  }
+  check(wallpanel.debugBox.innerHTML.includes("***"), "The debug box shows that a PIN is set");
+`
+	]);
+});
+
+test("an unusable PIN is reported and does not lock", { skip }, () => {
+	runPhases([
+		{ pin: "12" },
+		`
+  check(configuredPin === "", "A short PIN is refused");
+  check(consoleText.some((text) => text.includes("4 to 12 digits")), "The problem is logged");
+  await wallpanel.startScreensaver();
+  tapScreen();
+  check(!wallpanel.screensaverRunning(), "The screensaver works without a lock");
+`
+	]);
+});

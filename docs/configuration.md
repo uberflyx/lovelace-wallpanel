@@ -42,6 +42,9 @@ You can set the following configuration parameters for every individual Home Ass
 | screensaver_start_navigation_path | Path to navigate to (e.g., /lovelace/default_view) when screensaver is started. Use a complete path to avoid redirects which will stop the screensaver. |           |
 | screensaver_stop_close_browser_mod_popup | Close the active browser mod popup when screensaver is stopped?                                | false     |
 | screensaver_entity               | An entity of type 'input_boolean' to reflect and change the screensaver state (on = started, off = stopped). If browser_mod is installed, `${browser_id}` will be replaced with Browser ID (see [Browser Mod](browser-mod.md#placeholder-browser_id)). |        |
+| pin                              | PIN that is required to leave the screensaver, 4 to 12 digits in quotes. See [PIN lock](screensaver.md#pin-lock) for details. |            |
+| pin_title                        | Text shown above the PIN pad.                                                                          | Enter PIN  |
+| pin_pad_timeout                  | Time in seconds without input after which the PIN pad is hidden again.                                 | 15         |
 | disable_context_menu             | Disable context menu while screensaver is running?                                                     | false     |
 | show_images                      | Show images if screensaver is active?                                                                  | true      |
 | image_url                        | Fetch screensaver media files from this URL. See [Media Sources](media-sources.md) for details.        | See [Media Sources](media-sources.md) |

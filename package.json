@@ -32,6 +32,7 @@
 		"test:unsplash": "node --test tests/unsplash-media-list-cache.test.cjs",
 		"test:playlist": "node --test tests/playlist.test.cjs",
 		"test:dialogs": "node --test tests/more-info-dialog.test.cjs",
-		"test:interaction": "node --test tests/screensaver-interaction.test.cjs"
+		"test:interaction": "node --test tests/screensaver-interaction.test.cjs",
+		"test:pin": "node --test tests/pin-lock.test.cjs"
 	}
 }

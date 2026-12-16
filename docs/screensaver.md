@@ -118,6 +118,42 @@ wallpanel:
 
 Copy each old width as a percentage, for example `20` becomes `'20%'`. Keep `change_playback_direction: true` so playback continues in the direction of the last tap. If a zone was set to `0`, omit its button. Use `screensaver_buttons: []` if both zones were disabled.
 
+## PIN lock
+Set `pin` to require a PIN before the screensaver returns to the dashboard:
+
+```yaml
+wallpanel:
+  idle_time: 120
+  pin: '2580'
+```
+
+The PIN must be 4 to 12 digits. Put it in quotes, otherwise YAML may drop leading zeros.
+
+While the screensaver is running, tapping the screen shows a PIN pad. The screensaver stays active until the correct PIN is entered:
+
+- Motion detection, the screensaver entity, the `stop` command, and navigation do not end it.
+- The lock is restored when the page is reloaded.
+- After every fifth wrong PIN, the PIN pad is disabled for a time that increases from 30 seconds to 5 minutes.
+
+Use a [user or device profile](configuration.md#profiles) to lock only some of your devices:
+
+```yaml
+wallpanel:
+  enabled: true
+  profiles:
+    user.kitchen:
+      pin: '2580'
+```
+
+If you forget the PIN, remove it from the dashboard configuration and reload the page on the locked device.
+
+!!! warning
+    The PIN lock keeps children and visitors from using the dashboard. It is not a security feature: the PIN is stored unencrypted in the dashboard configuration, and the lock does not prevent leaving the browser or the app.
+    Dashboards without a WallPanel configuration do not lock by themselves. Hide the sidebar with `hide_sidebar: true` to keep the device on the locked dashboard.
+
+!!! note
+    Cards, badges, and views can still be used without the PIN if `content_interaction` is enabled, and so can `screensaver_buttons`.
+
 ## Screensaver entity
 You can create an input_boolean helper in HA and set `screensaver_entity` to this entity id.
 When the screensaver starts this input_boolean will be set to `on` and to `off` when the screensaver stops.

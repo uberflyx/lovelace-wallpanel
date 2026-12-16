@@ -42,6 +42,9 @@ const defaultConfig = {
 	screensaver_start_navigation_path: "",
 	screensaver_stop_close_browser_mod_popup: false,
 	screensaver_entity: "",
+	pin: "",
+	pin_title: "Enter PIN",
+	pin_pad_timeout: 15,
 	stop_screensaver_on_mouse_move: true,
 	stop_screensaver_on_mouse_click: true,
 	stop_screensaver_on_key_down: true,
@@ -195,8 +198,127 @@ const screensaverButtonStyles = `
 	}
 `;
 
+const pinLockStorageKey = "wallpanel-pin-lock";
+const pinAttemptsBeforeDelay = 5;
+const pinRetryDelay = 30000;
+const maxPinRetryDelay = 300000;
+const pinPadSpecialKeys = {
+	Escape: { icon: "mdi:close", label: "Cancel" },
+	Backspace: { icon: "mdi:backspace-outline", label: "Delete" }
+};
+const pinPadStyles = `
+	.wallpanel-pin-pad {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+		z-index: 10000;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: min(3vmin, 24px);
+		background: rgba(0, 0, 0, 0.8);
+		color: white;
+		font-family: var(--ha-font-family-body, Roboto, sans-serif);
+		user-select: none;
+		-webkit-user-select: none;
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		transition:
+			opacity 0.3s ease-in-out,
+			visibility 0s linear 0.3s;
+	}
+	.wallpanel-pin-pad.show {
+		opacity: 1;
+		visibility: visible;
+		pointer-events: auto;
+		transition: opacity 0.3s ease-in-out;
+	}
+	.wallpanel-pin-keys,
+	.wallpanel-pin-dots {
+		transform: scale(0.92);
+		transition: transform 0.3s ease-out;
+	}
+	.wallpanel-pin-pad.show .wallpanel-pin-keys,
+	.wallpanel-pin-pad.show .wallpanel-pin-dots {
+		transform: none;
+	}
+	.wallpanel-pin-title {
+		font-size: min(5vmin, 32px);
+	}
+	.wallpanel-pin-dots {
+		display: flex;
+		gap: min(3vmin, 20px);
+		height: min(3vmin, 20px);
+	}
+	.wallpanel-pin-dots span {
+		width: min(3vmin, 20px);
+		height: min(3vmin, 20px);
+		box-sizing: border-box;
+		border: 2px solid white;
+		border-radius: 50%;
+		transition:
+			background-color 0.15s ease-out,
+			border-color 0.15s ease-out,
+			transform 0.2s cubic-bezier(0.3, 2.2, 0.6, 1);
+	}
+	.wallpanel-pin-dots span.filled {
+		background-color: white;
+		transform: scale(1.2);
+	}
+	.wallpanel-pin-dots.error span {
+		border-color: #ff6b6b;
+		background-color: #ff6b6b;
+	}
+	.wallpanel-pin-keys {
+		display: grid;
+		grid-template-columns: repeat(3, min(17vmin, 112px));
+		grid-auto-rows: min(17vmin, 112px);
+		gap: min(2.5vmin, 18px);
+	}
+	.wallpanel-pin-keys button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background-color: rgba(255, 255, 255, 0.16);
+		color: inherit;
+		font: inherit;
+		font-size: min(7vmin, 44px);
+		--mdc-icon-size: min(7vmin, 44px);
+		cursor: pointer;
+		touch-action: manipulation;
+		-webkit-tap-highlight-color: transparent;
+		transition: opacity 0.3s ease-in-out;
+	}
+	.wallpanel-pin-keys ha-icon {
+		display: flex;
+	}
+	.wallpanel-pin-keys button:active {
+		background-color: rgba(255, 255, 255, 0.45);
+		transform: scale(0.9);
+	}
+	.wallpanel-pin-keys button:focus-visible {
+		outline: 3px solid white;
+	}
+	.wallpanel-pin-keys button:disabled {
+		opacity: 0.35;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.wallpanel-pin-pad * {
+			transition: none !important;
+		}
+	}
+`;
+
 let dashboardConfig = {};
 let config = {};
+let configuredPin = "";
 let currentLocation = null;
 let activePanel = null;
 let activeTab = null;
@@ -1184,6 +1306,20 @@ function warnAboutLegacyTouchZones() {
 	);
 }
 
+// Returns the PIN as a string, or an empty string if it is not set or not usable.
+function parsePin(pin) {
+	if (pin === undefined || pin === null || pin === "") return "";
+	const value = String(pin).trim();
+	if (/^\d{4,12}$/.test(value)) return value;
+	logger.error("The configuration option 'pin' must be 4 to 12 digits in quotes, PIN lock is disabled");
+	return "";
+}
+
+// Copy of a configuration that is safe to log.
+function redactPins(value) {
+	return JSON.parse(JSON.stringify(value, (key, item) => (key === "pin" && item ? "***" : item)));
+}
+
 function updateConfig() {
 	const params = new URLSearchParams(window.location.search);
 
@@ -1206,6 +1342,8 @@ function updateConfig() {
 			key = key.substring(3);
 			// Keep button action definitions out of URL overrides, including profile overrides.
 			if (key === "screensaver_buttons") continue;
+			// The PIN must not be readable from, or removable with, the URL.
+			if (key === "pin") continue;
 			if (renamedConfigOptions[key]) {
 				logger.warn(
 					`The configuration option '${key}' has been renamed to '${renamedConfigOptions[key]}'. Please update your wallpanel configuration accordingly.`
@@ -1221,7 +1359,10 @@ function updateConfig() {
 				}
 				if (key === "profiles" && isObject(value)) {
 					for (const profile of Object.values(value)) {
-						if (isObject(profile)) delete profile.screensaver_buttons;
+						if (isObject(profile)) {
+							delete profile.screensaver_buttons;
+							delete profile.pin;
+						}
 					}
 				}
 				const defaultValue = defaultConfig[key];
@@ -1300,8 +1441,12 @@ function updateConfig() {
 			}
 		}
 		config = mergeConfig(config, liveConfig);
-		logger.debug(`Config set from entity ${config.config_entity}:`, liveConfig);
+		logger.debug(`Config set from entity ${config.config_entity}:`, redactPins(liveConfig));
 	}
+
+	// Keep the PIN out of the config object, which is shown in debug mode.
+	configuredPin = config.enabled ? parsePin(config.pin) : "";
+	config.pin = configuredPin ? "***" : "";
 
 	if (config.content_interaction) {
 		config.stop_screensaver_on_mouse_move = false;
@@ -1346,9 +1491,12 @@ function updateConfig() {
 	logger.systemTargetLogLevel = config.system_target_log_level;
 
 	warnAboutLegacyTouchZones();
-	logger.debug("Wallpanel config is now:", config);
+	logger.debug("Wallpanel config is now:", redactPins(config));
 
 	if (wallpanel) {
+		if (wallpanel.pinLock && configuredPin) {
+			wallpanel.lockWithPin();
+		}
 		if (isActive()) {
 			wallpanel.reconfigure(oldConfig);
 		} else if (wallpanel.screensaverRunning && wallpanel.screensaverRunning()) {
@@ -1705,6 +1853,11 @@ function initWallpanel() {
 			this.timerInterval = null;
 			this.windowEventHandlers = [];
 			this.infoBoxResizeObserver = null;
+			this.pinLock = null;
+			this.pinLockRestored = false;
+			this.pinEntry = "";
+			this.pinPadTimeout = null;
+			this.pinRetryTimer = null;
 
 			this.screenWakeLock = new ScreenWakeLock();
 			this.cameraMotionDetection = new CameraMotionDetection();
@@ -2260,6 +2413,7 @@ function initWallpanel() {
 					}
 				}
 				${screensaverButtonStyles}
+				${pinPadStyles}
 				${classCss}
 				${config.custom_css}
 			`;
@@ -3030,8 +3184,10 @@ function initWallpanel() {
 			this.screensaverOverlay.id = "wallpanel-screensaver-overlay";
 			this.screensaverContainer.appendChild(this.screensaverOverlay);
 
+			this.createPinPad();
+
 			this.shadowStyle = document.createElement("style");
-			this.shadowStyle.textContent = screensaverButtonStyles;
+			this.shadowStyle.textContent = screensaverButtonStyles + pinPadStyles;
 
 			const shadow = this.attachShadow({ mode: "open" });
 			shadow.appendChild(this.shadowStyle);
@@ -3041,7 +3197,9 @@ function initWallpanel() {
 			const wp = this;
 			const eventNames = ["click", "touchstart", "touchend", "touchcancel", "wheel", "keydown", "mousemove"];
 			const interactionHandler = (event) => {
-				if (event.type === "keydown" && event.key !== "Tab" && !config.stop_screensaver_on_key_down) return;
+				if (event.type === "keydown" && event.key !== "Tab" && !config.stop_screensaver_on_key_down && !wp.pinLock) {
+					return;
+				}
 				if (event.type === "mousemove" && !config.stop_screensaver_on_mouse_move) return;
 				try {
 					wp.handleInteractionEvent(event);
@@ -5429,6 +5587,7 @@ function initWallpanel() {
 		}
 
 		async startScreensaver() {
+			if (this.pinLock && this.screensaverRunning()) return;
 			logger.debug("Start screensaver");
 
 			if (this.afterFadeoutTimer) {
@@ -5457,6 +5616,10 @@ function initWallpanel() {
 				this.screensaverStartedAt = null;
 				this.screensaverStoppedAt = Date.now();
 				return;
+			}
+
+			if (config.pin) {
+				this.lockWithPin();
 			}
 
 			// Modal dialogs live above every z-index and make the dashboard inert.
@@ -5542,6 +5705,11 @@ function initWallpanel() {
 
 		// API for use with Browser Mod.
 		stopScreensaver(fadeOutTime = 0.0) {
+			if (this.pinLock) {
+				logger.debug("Screensaver is locked with a PIN, not stopping");
+				setTimeout(this.setScreensaverEntityState.bind(this), 25);
+				return;
+			}
 			logger.debug("Stop screensaver");
 
 			if (this.afterFadeoutTimer) {
@@ -5921,6 +6089,11 @@ function initWallpanel() {
 				return;
 			}
 
+			if (this.pinPadVisible()) {
+				this.handlePinPadEvent(evt, isClick);
+				return;
+			}
+
 			const isKeyboardClick = evt.type === "click" && evt.detail === 0;
 			const x = isKeyboardClick ? undefined : (touch?.clientX ?? evt.clientX);
 			const y = isKeyboardClick ? undefined : (touch?.clientY ?? evt.clientY);
@@ -5995,6 +6168,11 @@ function initWallpanel() {
 				}
 				return;
 			}
+			if (isKeyDown && this.pinLock && !button) {
+				// Home Assistant's keyboard shortcuts must not work behind the lock.
+				evt.preventDefault();
+				evt.stopImmediatePropagation();
+			}
 			if (isKeyDown && (!config.stop_screensaver_on_key_down || (button && ["Enter", " "].includes(evt.key)))) {
 				return;
 			}
@@ -6049,7 +6227,216 @@ function initWallpanel() {
 			}
 		}
 
+		// Only the PIN ends the lock. Its settings are copied from the config, so the lock
+		// survives navigating to a dashboard without a WallPanel configuration.
+		lockWithPin() {
+			this.pinLock = { pin: configuredPin, title: config.pin_title, timeout: config.pin_pad_timeout };
+			this.savePinState({ locked: true });
+		}
+
+		// Lock again after a page reload. Removing the PIN from the config and reloading unlocks.
+		restorePinLock() {
+			if (this.pinLockRestored) return;
+			this.pinLockRestored = true;
+			if (!this.getPinState().locked) return;
+			if (configuredPin) {
+				this.startScreensaver();
+			} else {
+				this.savePinState({ locked: false, failures: 0, retryAt: 0 });
+			}
+		}
+
+		getPinState() {
+			const state = { locked: false, failures: 0, retryAt: 0, ...this.pinState };
+			try {
+				Object.assign(state, JSON.parse(localStorage.getItem(pinLockStorageKey)));
+			} catch (error) {
+				logger.debug("Failed to read PIN state:", error);
+			}
+			return state;
+		}
+
+		savePinState(changes) {
+			this.pinState = { ...this.getPinState(), ...changes };
+			try {
+				localStorage.setItem(pinLockStorageKey, JSON.stringify(this.pinState));
+			} catch (error) {
+				logger.debug("Failed to save PIN state:", error);
+			}
+		}
+
+		createPinPad() {
+			this.pinPad = document.createElement("div");
+			this.pinPad.className = "wallpanel-pin-pad";
+			this.pinPad.setAttribute("role", "dialog");
+
+			this.pinTitle = document.createElement("div");
+			this.pinTitle.className = "wallpanel-pin-title";
+			this.pinTitle.setAttribute("aria-live", "polite");
+			this.pinDots = document.createElement("div");
+			this.pinDots.className = "wallpanel-pin-dots";
+			this.pinKeys = document.createElement("div");
+			this.pinKeys.className = "wallpanel-pin-keys";
+
+			for (const key of ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Escape", "0", "Backspace"]) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.dataset.key = key;
+				const special = pinPadSpecialKeys[key];
+				if (special) {
+					const iconElement = document.createElement("ha-icon");
+					iconElement.setAttribute("icon", special.icon);
+					iconElement.setAttribute("aria-hidden", "true");
+					button.setAttribute("aria-label", special.label);
+					button.appendChild(iconElement);
+				} else {
+					button.textContent = key;
+				}
+				button.addEventListener("click", () => this.handlePinKey(key));
+				this.pinKeys.appendChild(button);
+			}
+			this.pinPad.append(this.pinTitle, this.pinDots, this.pinKeys);
+			this.screensaverContainer.appendChild(this.pinPad);
+		}
+
+		pinPadVisible() {
+			return Boolean(this.pinLock) && this.pinPad.classList.contains("show");
+		}
+
+		showPinPad() {
+			this.pinEntry = "";
+			this.pinPad.classList.add("show");
+			this.updatePinPad();
+			this.restartPinPadTimeout();
+		}
+
+		hidePinPad() {
+			clearTimeout(this.pinPadTimeout);
+			clearTimeout(this.pinRetryTimer);
+			this.pinEntry = "";
+			this.pinPad.classList.remove("show");
+		}
+
+		restartPinPadTimeout() {
+			clearTimeout(this.pinPadTimeout);
+			const timeout = Number(this.pinLock.timeout);
+			this.pinPadTimeout = setTimeout(() => this.hidePinPad(), (timeout > 0 ? timeout : 15) * 1000);
+		}
+
+		// Milliseconds until the next attempt is allowed. A longer wait than the maximum
+		// means that the device clock was changed, so it is ignored.
+		getPinWait() {
+			const wait = this.getPinState().retryAt - Date.now();
+			return wait > 0 && wait <= maxPinRetryDelay ? wait : 0;
+		}
+
+		updatePinPad(wrongPin = false) {
+			clearTimeout(this.pinRetryTimer);
+			const wait = this.getPinWait();
+			const delayed = wait > 0;
+			if (delayed) {
+				const seconds = Math.ceil(wait / 1000);
+				this.pinTitle.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+				this.pinRetryTimer = setTimeout(() => this.updatePinPad(), 500);
+			} else {
+				this.pinTitle.textContent = this.pinLock.title;
+			}
+			this.pinPad.setAttribute("aria-label", this.pinLock.title);
+			for (const button of this.pinKeys.children) {
+				button.disabled = delayed && button.dataset.key !== "Escape";
+			}
+			this.pinDots.classList.toggle("error", wrongPin);
+			if (this.pinDots.childElementCount !== this.pinLock.pin.length) {
+				this.pinDots.textContent = "";
+				for (let i = 0; i < this.pinLock.pin.length; i++) {
+					this.pinDots.appendChild(document.createElement("span"));
+				}
+			}
+			[...this.pinDots.children].forEach((dot, index) => {
+				dot.classList.toggle("filled", index < this.pinEntry.length);
+			});
+		}
+
+		animatePinPad(element, keyframes, duration) {
+			if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+			element.animate(keyframes, { duration, easing: "ease-out" });
+		}
+
+		handlePinPadEvent(evt, isClick) {
+			const onPinPad = evt.composedPath().includes(this.pinKeys);
+			if (evt.type === "keydown") {
+				if (evt.key === "Tab" || (onPinPad && ["Enter", " "].includes(evt.key))) {
+					this.restartPinPadTimeout();
+					return;
+				}
+				this.handlePinKey(evt.key);
+			} else if (onPinPad) {
+				// Let the browser activate the button, which emits a click after touchend.
+				return;
+			} else if (isClick && evt.composedPath()[0] === this.pinPad) {
+				this.hidePinPad();
+			}
+			evt.preventDefault();
+			evt.stopImmediatePropagation();
+		}
+
+		handlePinKey(key) {
+			if (!this.pinPadVisible()) return;
+			// A short tap can end before the browser paints the pressed state, so always show it on release.
+			this.animatePinPad(
+				[...this.pinKeys.children].find((button) => button.dataset.key === key),
+				[
+					{ backgroundColor: "rgba(255, 255, 255, 0.45)", transform: "scale(0.9)" },
+					{ backgroundColor: "rgba(255, 255, 255, 0.16)", transform: "none" }
+				],
+				300
+			);
+			if (key === "Escape") {
+				this.hidePinPad();
+				return;
+			}
+			this.restartPinPadTimeout();
+			if (this.getPinWait() > 0) return;
+			if (key === "Backspace") {
+				this.pinEntry = this.pinEntry.slice(0, -1);
+			} else if (/^\d$/.test(key)) {
+				this.pinEntry += key;
+			} else {
+				return;
+			}
+			this.updatePinPad();
+			if (this.pinEntry.length < this.pinLock.pin.length) return;
+			if (this.pinEntry === this.pinLock.pin) {
+				this.unlockWithPin();
+				return;
+			}
+			this.pinEntry = "";
+			const failures = this.getPinState().failures + 1;
+			const delay =
+				failures % pinAttemptsBeforeDelay === 0
+					? Math.min((failures / pinAttemptsBeforeDelay) * pinRetryDelay, maxPinRetryDelay)
+					: 0;
+			this.savePinState({ failures, retryAt: delay ? Date.now() + delay : 0 });
+			this.updatePinPad(true);
+			this.animatePinPad(
+				this.pinDots,
+				["0", "-12px", "10px", "-6px", "4px", "0"].map((x) => ({ transform: `translateX(${x})` })),
+				400
+			);
+		}
+
+		unlockWithPin() {
+			this.hidePinPad();
+			this.pinLock = null;
+			this.savePinState({ locked: false, failures: 0, retryAt: 0 });
+			this.stopScreensaverFromInteraction(Date.now());
+		}
+
 		stopScreensaverFromInteraction(now) {
+			if (this.pinLock) {
+				this.showPinPad();
+				return;
+			}
 			// Prevent the same input from reaching the dashboard during dismissal.
 			this.blockEventsUntil = now + config.control_reactivation_time * 1000;
 			this.stopScreensaver(config.fade_out_time_interaction);
@@ -6249,6 +6636,7 @@ function reconfigure() {
 
 	if (isActive()) {
 		activateWallpanel();
+		wallpanel.restorePinLock();
 	} else {
 		deactivateWallpanel();
 	}

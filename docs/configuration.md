@@ -21,6 +21,7 @@ You can set the following configuration parameters for every individual Home Ass
 | keep_fullscreen                  | Keep fullscreen active if the wallpanel is deactivated, for instance when disabled in a view.          | true      |
 | z_index                          | Wallpanels base CSS z-index.                                                                           | 1000      |
 | idle_time                        | Time in seconds after which the screensaver will start (0 = screensaver disabled).                     | 15        |
+| start_when_opened                | Start the screensaver immediately when the dashboard or page is opened. See [WallPanel card](#wallpanel-card). | false      |
 | return_from_other_pages          | Return to this dashboard and start the screensaver after `idle_time` if another page without a WallPanel configuration was left open. | false      |
 | fade_in_time                     | Screensaver fade-in time in seconds.                                                                   | 3.0       |
 | fade_out_time_motion_detected    | Screensaver fade-out time in seconds when the screensaver is stopped because motion is detected.       | 1.0       |
@@ -188,7 +189,23 @@ The most common options can also be edited in the Home Assistant interface:
 1. Edit the dashboard and add the card "WallPanel".
 2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock) and the background in the card editor.
 
-The card is only visible while you edit the dashboard. Its options apply to the whole dashboard, so one card per dashboard is enough. They override the options in the `wallpanel` section of the dashboard configuration.
+The options of the card apply to the whole dashboard, so one card per dashboard is enough. They override the options in the `wallpanel` section of the dashboard configuration.
+
+The card has these additional options:
+
+| Option | Description | Default |
+| --- | --- | --- |
+| `only_this_page` | Use the card only for the page (view) it is on. Such a card takes precedence over a card for the whole dashboard. | `false` |
+| `only_visible_while_editing` | Set it to `false` to show the card as a button that starts the screensaver. | `true` |
+| `name` | Name of the button. | `WallPanel` |
+| `icon` | Icon of the button. | `mdi:tablet-dashboard` |
+
+Examples:
+
+- **Slideshow button:** set `only_visible_while_editing: false` and `idle_time: 0`. The slideshow only starts when the button is tapped.
+- **Page with a PIN:** set `only_this_page: true`, `start_when_opened: true` and a `pin`. The PIN is requested as soon as the page is opened. The cancel key returns to the previous page.
+
+A PIN that is requested when a page is opened, or that belongs to a card with `only_this_page`, only protects that page: it can be left without the PIN.
 
 All other options can be added in the code editor of the card:
 

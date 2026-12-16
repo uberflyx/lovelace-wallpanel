@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.7";
+const version = "4.70.0-uberflyx.8";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -28,6 +28,8 @@ const defaultConfig = {
 	keep_fullscreen: true,
 	z_index: 1000,
 	idle_time: 15,
+	start_when_opened: false,
+	only_this_page: false, // Only for the WallPanel card
 	return_from_other_pages: false,
 	fade_in_time: 3.0,
 	fade_out_time_motion_detected: 1.0,
@@ -324,6 +326,8 @@ let config = {};
 let configuredPin = "";
 let currentLocation = null;
 let idleReturn = null;
+let previousPage = null;
+let pageOpened = false;
 let configOutdated = false; // True after navigating to another page until its configuration is loaded
 let activePanel = null;
 let activeTab = null;
@@ -1498,7 +1502,7 @@ function updateConfig() {
 
 	if (wallpanel) {
 		if (wallpanel.pinLock && configuredPin) {
-			wallpanel.lockWithPin();
+			wallpanel.lockWithPin(wallpanel.pinLock.leavable);
 		}
 		if (isActive()) {
 			wallpanel.reconfigure(oldConfig);
@@ -1611,15 +1615,26 @@ function findWallpanelCard(cards) {
 	return null;
 }
 
-// Combines the wallpanel options of a dashboard with those of its WallPanel card.
-function extractWallpanelConfig(dashboard) {
-	const conf = {};
-	const card = findWallpanelCard(
-		(dashboard?.views || []).flatMap((view) => [
+// Returns the WallPanel card that applies to a view: the card on the view itself, or
+// a card on another view that is not limited to its own page.
+function getWallpanelCard(views, activeView) {
+	let dashboardCard = null;
+	for (const [index, view] of (views || []).entries()) {
+		const card = findWallpanelCard([
 			...(view.cards || []),
 			...(view.sections || []).flatMap((section) => section.cards || [])
-		])
-	);
+		]);
+		if (!card) continue;
+		if (activeView && [view.path, String(index)].includes(activeView)) return card;
+		if (!card.only_this_page) dashboardCard ??= card;
+	}
+	return dashboardCard;
+}
+
+// Combines the wallpanel options of a dashboard with those of its WallPanel card.
+function extractWallpanelConfig(dashboard, activeView) {
+	const conf = {};
+	const card = getWallpanelCard(dashboard?.views, activeView);
 	for (const source of [dashboard?.wallpanel, card && { enabled: true, ...card }]) {
 		for (const key in source) {
 			if (key in defaultConfig || key in renamedConfigOptions) {
@@ -1632,8 +1647,8 @@ function extractWallpanelConfig(dashboard) {
 
 function getDashboardWallpanelConfig() {
 	const lovelace = getHaPanelLovelace()?.lovelace;
-	const conf = extractWallpanelConfig(lovelace?.config);
-	return Object.keys(conf).length ? conf : extractWallpanelConfig(lovelace?.rawConfig);
+	const conf = extractWallpanelConfig(lovelace?.config, activeTab);
+	return Object.keys(conf).length ? conf : extractWallpanelConfig(lovelace?.rawConfig, activeTab);
 }
 
 function setSidebarVisibility(hidden) {
@@ -1869,6 +1884,7 @@ function initWallpanel() {
 			this.infoBoxResizeObserver = null;
 			this.pinLock = null;
 			this.pinLockRestored = false;
+			this.ignoreMouseMoveUntil = 0;
 			this.pinEntry = "";
 			this.pinPadTimeout = null;
 			this.pinRetryTimer = null;
@@ -3226,7 +3242,12 @@ function initWallpanel() {
 				if (event.type === "keydown" && event.key !== "Tab" && !config.stop_screensaver_on_key_down && !wp.pinLock) {
 					return;
 				}
-				if (event.type === "mousemove" && !config.stop_screensaver_on_mouse_move) return;
+				if (
+					event.type === "mousemove" &&
+					(!config.stop_screensaver_on_mouse_move || Date.now() < wp.ignoreMouseMoveUntil)
+				) {
+					return;
+				}
 				try {
 					wp.handleInteractionEvent(event);
 				} catch (error) {
@@ -5618,7 +5639,24 @@ function initWallpanel() {
 			}
 		}
 
-		async startScreensaver() {
+		// Called after another page was opened and its configuration is loaded.
+		handlePageOpened() {
+			if (!config.start_when_opened || this.screensaverRunning()) return;
+			// After a timeout, the timer starts the screensaver with a lock that cannot be left.
+			if (config.idle_time > 0 && Date.now() - this.idleSince >= config.idle_time * 1000) return;
+			this.startScreensaver(true);
+			if (this.pinLock) this.showPinPad();
+		}
+
+		startFromButton() {
+			if (!isActive() || this.screensaverRunning()) return;
+			// The mouse is usually still moving after a click.
+			this.ignoreMouseMoveUntil = Date.now() + 2000;
+			this.startScreensaver();
+		}
+
+		// With pageOpened, the page is covered immediately and can be left without the PIN.
+		async startScreensaver(pageOpened = false) {
 			if (this.pinLock && this.screensaverRunning()) return;
 			logger.debug("Start screensaver");
 
@@ -5651,7 +5689,17 @@ function initWallpanel() {
 			}
 
 			if (config.pin) {
-				this.lockWithPin();
+				this.lockWithPin(pageOpened || config.only_this_page);
+			}
+			const show = () => {
+				this.removeAttribute("inert");
+				this.style.visibility = "visible";
+				this.style.opacity = 1;
+				this.style.pointerEvents = "auto";
+			};
+			if (pageOpened) {
+				this.style.transition = "";
+				show();
 			}
 
 			// Modal dialogs live above every z-index and make the dashboard inert.
@@ -5702,11 +5750,7 @@ function initWallpanel() {
 			this.pauseIndicator.style.display = "none";
 
 			this.createInfoBoxContent();
-
-			this.removeAttribute("inert");
-			this.style.visibility = "visible";
-			this.style.opacity = 1;
-			this.style.pointerEvents = "auto";
+			show();
 
 			this.setScreensaverEntityState();
 
@@ -6261,8 +6305,9 @@ function initWallpanel() {
 
 		// Only the PIN ends the lock. Its settings are copied from the config, so the lock
 		// survives navigating to a dashboard without a WallPanel configuration.
-		lockWithPin() {
-			this.pinLock = { pin: configuredPin, title: config.pin_title, timeout: config.pin_pad_timeout };
+		// A leavable lock only protects the current page and ends when another page is opened.
+		lockWithPin(leavable = false) {
+			this.pinLock = { pin: configuredPin, title: config.pin_title, timeout: config.pin_pad_timeout, leavable };
 			this.savePinState({ locked: true });
 		}
 
@@ -6276,6 +6321,12 @@ function initWallpanel() {
 			} else {
 				this.savePinState({ locked: false, failures: 0, retryAt: 0 });
 			}
+		}
+
+		releasePinLock() {
+			this.hidePinPad();
+			this.pinLock = null;
+			this.savePinState({ locked: false });
 		}
 
 		getPinState() {
@@ -6425,6 +6476,7 @@ function initWallpanel() {
 			);
 			if (key === "Escape") {
 				this.hidePinPad();
+				if (this.pinLock.leavable && previousPage) navigate(previousPage, false);
 				return;
 			}
 			this.restartPinPadTimeout();
@@ -6458,9 +6510,8 @@ function initWallpanel() {
 		}
 
 		unlockWithPin() {
-			this.hidePinPad();
-			this.pinLock = null;
-			this.savePinState({ locked: false, failures: 0, retryAt: 0 });
+			this.releasePinLock();
+			this.savePinState({ failures: 0, retryAt: 0 });
 			this.stopScreensaverFromInteraction(Date.now());
 		}
 
@@ -6669,14 +6720,16 @@ function reconfigure() {
 
 	if (isActive()) {
 		idleReturn =
-			config.return_from_other_pages && config.idle_time > 0
+			config.return_from_other_pages && !config.only_this_page && config.idle_time > 0
 				? { panel: activePanel, path: window.location.pathname, idleTime: config.idle_time }
 				: null;
 		activateWallpanel();
 		wallpanel.restorePinLock();
+		if (pageOpened) wallpanel.handlePageOpened();
 	} else {
 		deactivateWallpanel();
 	}
+	pageOpened = false;
 }
 
 function isMoreInfoLocationChange(previousLocation, nextLocation) {
@@ -6706,7 +6759,17 @@ function locationChanged() {
 	// HA syncs more-info dialogs to the URL, including restoring it after a
 	// close. This is dialog state, not navigation away from the screensaver.
 	const moreInfoLocationChange = isMoreInfoLocationChange(currentLocation, window.location.href);
+	const previousPath = currentLocation && new URL(currentLocation).pathname;
 	currentLocation = window.location.href;
+	const pageChanged = previousPath !== window.location.pathname;
+
+	if (pageChanged && previousPath && !wallpanel?.pinLock) {
+		previousPage = previousPath;
+	}
+	if (pageChanged && wallpanel?.pinLock?.leavable && !skipDisableScreensaverOnLocationChanged) {
+		wallpanel.releasePinLock();
+		wallpanel.stopScreensaver();
+	}
 
 	if (
 		wallpanel &&
@@ -6737,6 +6800,11 @@ function locationChanged() {
 	const panelChanged = activePanel && panel != activePanel;
 	activePanel = panel;
 	activeTab = tab;
+	if (pageChanged) {
+		pageOpened = true;
+		// Each view can have its own WallPanel card.
+		dashboardConfig = {};
+	}
 
 	if (panelChanged) {
 		logger.debug("Reset dashboard config");
@@ -6856,7 +6924,7 @@ function startup() {
 					url_path: event.data.url_path
 				})
 				.then((data) => {
-					dashboardConfig = extractWallpanelConfig(data);
+					dashboardConfig = extractWallpanelConfig(data, activeTab);
 					reconfigure();
 				});
 		}
@@ -6881,7 +6949,19 @@ const cardStyles = `
 		color: var(--secondary-text-color);
 		font-size: 0.9em;
 	}
+	.button {
+		cursor: pointer;
+	}
+	.button:active {
+		transform: scale(0.97);
+	}
 `;
+// Options of the WallPanel card that are not options of the dashboard configuration.
+const defaultCardOptions = {
+	only_visible_while_editing: true,
+	name: "",
+	icon: ""
+};
 const cardEditorFields = {
 	enabled: { label: "Show the idle screen", selector: { boolean: {} } },
 	users: {
@@ -6894,11 +6974,28 @@ const cardEditorFields = {
 		helper: "Time without a touch. 0 turns the timer off.",
 		selector: { number: { min: 0, max: 86400, mode: "box", unit_of_measurement: "seconds" } }
 	},
-	return_from_other_pages: {
-		label: "Return from other pages",
-		helper: "Also starts the idle screen when another page was left open.",
+	start_when_opened: {
+		label: "Start when the page is opened",
+		helper: "Shows the idle screen, or asks for the PIN, right away.",
 		selector: { boolean: {} }
 	},
+	only_this_page: {
+		label: "Only for this page",
+		helper: "Otherwise it is used for the whole dashboard.",
+		selector: { boolean: {} }
+	},
+	return_from_other_pages: {
+		label: "Return from other pages",
+		helper: "After the same time, go back to this dashboard from pages without an idle screen, such as History.",
+		selector: { boolean: {} }
+	},
+	only_visible_while_editing: {
+		label: "Only visible while editing",
+		helper: "Turn off to show a button that starts the idle screen.",
+		selector: { boolean: {} }
+	},
+	name: { label: "Button name", selector: { text: {} } },
+	icon: { label: "Button icon", selector: { icon: { placeholder: "mdi:tablet-dashboard" } } },
 	pin: {
 		label: "PIN",
 		helper: "4 to 12 digits. Leave empty for no lock.",
@@ -6933,11 +7030,22 @@ const cardEditorFields = {
 		selector: { number: { min: 0, max: 90, step: 5, mode: "slider", unit_of_measurement: "%" } }
 	}
 };
-const plainCardOptions = ["enabled", "users", "idle_time", "return_from_other_pages", "display_time"];
+const plainCardOptions = [
+	"enabled",
+	"users",
+	"idle_time",
+	"start_when_opened",
+	"only_this_page",
+	"return_from_other_pages",
+	"only_visible_while_editing",
+	"name",
+	"icon",
+	"display_time"
+];
 
 // Converts the configuration of a WallPanel card to the values of its editor.
 function readSettings(cardConfig) {
-	const options = { ...defaultConfig, enabled: true, ...cardConfig };
+	const options = { ...defaultConfig, ...defaultCardOptions, enabled: true, ...cardConfig };
 	const imageUrl = normalizeImageUrl(options.image_url) || "";
 	const isMedia = imageUrl.startsWith("media-source://");
 	const overlay = options.style["wallpanel-screensaver-image-overlay"]?.background;
@@ -7006,7 +7114,8 @@ function applySettings(cardConfig, settings, previous) {
 	return result;
 }
 
-// Holds the WallPanel configuration of a dashboard. Only visible while editing the dashboard.
+// Holds the WallPanel configuration of a dashboard or page. It is only visible while
+// editing, or shown as a button that starts the screensaver.
 class WallpanelCard extends HTMLElement {
 	static getStubConfig() {
 		return { idle_time: 120, show_images: false };
@@ -7016,21 +7125,14 @@ class WallpanelCard extends HTMLElement {
 		return document.createElement(`${wallpanelCardType}-editor`);
 	}
 
-	connectedCallback() {
-		if (!this.shadowRoot) {
-			const style = document.createElement("style");
-			style.textContent = cardStyles;
-			const card = document.createElement("ha-card");
-			const icon = document.createElement("ha-icon");
-			icon.setAttribute("icon", "mdi:tablet-dashboard");
-			const text = document.createElement("div");
-			const hint = document.createElement("div");
-			hint.className = "hint";
-			hint.textContent = "Only visible while editing";
-			text.append("WallPanel", hint);
-			card.append(icon, text);
-			this.attachShadow({ mode: "open" }).append(style, card);
-		}
+	setConfig(cardConfig) {
+		this.cardConfig = { ...defaultCardOptions, ...cardConfig };
+		this.render();
+		this.updateVisibility();
+	}
+
+	set hass(hass) {
+		this.currentUserId = hass.user?.id;
 		this.updateVisibility();
 	}
 
@@ -7044,8 +7146,43 @@ class WallpanelCard extends HTMLElement {
 		return this._preview;
 	}
 
+	render() {
+		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+		const { only_visible_while_editing: onlyWhileEditing, name, icon } = this.cardConfig;
+		const style = document.createElement("style");
+		style.textContent = cardStyles;
+		const iconElement = document.createElement("ha-icon");
+		iconElement.setAttribute("icon", icon || "mdi:tablet-dashboard");
+		const text = document.createElement("div");
+		text.append(name || "WallPanel");
+		const card = document.createElement("ha-card");
+		if (onlyWhileEditing) {
+			const hint = document.createElement("div");
+			hint.className = "hint";
+			hint.textContent = "Only visible while editing";
+			text.append(hint);
+		} else {
+			card.className = "button";
+			card.setAttribute("role", "button");
+			card.setAttribute("tabindex", "0");
+			card.addEventListener("click", () => this.start());
+			card.addEventListener("keydown", (event) => {
+				if (["Enter", " "].includes(event.key)) this.start();
+			});
+		}
+		card.append(iconElement, text);
+		this.shadowRoot.replaceChildren(style, card);
+	}
+
+	start() {
+		if (!this._preview) wallpanel?.startFromButton();
+	}
+
 	updateVisibility() {
-		const hidden = !this._preview;
+		if (!this.cardConfig) return;
+		const { only_visible_while_editing: onlyWhileEditing, enabled, users } = this.cardConfig;
+		const isForUser = !users?.length || users.includes(this.currentUserId);
+		const hidden = !this._preview && (onlyWhileEditing || enabled === false || !isForUser);
 		if (this.hidden === hidden) return;
 		this.hidden = hidden;
 		this.style.display = hidden ? "none" : "block";
@@ -7054,15 +7191,12 @@ class WallpanelCard extends HTMLElement {
 		);
 	}
 
-	// WallPanel reads the configuration from the dashboard, not from the card element.
-	setConfig() {}
-
 	getCardSize() {
 		return 1;
 	}
 
 	getGridOptions() {
-		return { columns: 12, rows: 1 };
+		return { columns: 6, rows: 1, min_columns: 3 };
 	}
 }
 
@@ -7119,9 +7253,12 @@ class WallpanelCardEditor extends HTMLElement {
 	updateForm(errors = {}) {
 		if (!this.isConnected || !this.settings) return;
 		if (!this.form) this.createForm();
-		const { background } = this.settings;
+		const { background, only_this_page: onlyThisPage, only_visible_while_editing: onlyWhileEditing } = this.settings;
 		const hidden = {
 			users: !this.userOptions,
+			return_from_other_pages: onlyThisPage || !this.settings.idle_time,
+			name: onlyWhileEditing,
+			icon: onlyWhileEditing,
 			media: background !== "media",
 			url: background !== "url",
 			display_time: background === "none",

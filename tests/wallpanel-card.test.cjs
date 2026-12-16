@@ -25,6 +25,9 @@ class Element {
 	append(...children) {
 		this.children.push(...children);
 	}
+	replaceChildren(...children) {
+		this.children = children;
+	}
 	appendChild(child) {
 		this.children.push(child);
 	}
@@ -35,6 +38,8 @@ class Element {
 		this.events.push(event);
 	}
 }
+let starts = 0;
+const wallpanel = { startFromButton: () => starts++ };
 const { WallpanelCard, WallpanelCardEditor, readSettings, validateSettings, applySettings, extractWallpanelConfig } =
 	new Function(
 		"HTMLElement",
@@ -42,12 +47,13 @@ const { WallpanelCard, WallpanelCardEditor, readSettings, validateSettings, appl
 		"logger",
 		"screen",
 		"devicePixelRatio",
+		"wallpanel",
 		`${part("const defaultConfig", "let dashboardConfig")}
 		${part("function normalizeImageUrl", "function getConfigEntityConfig")}
 		${part("// Returns the configuration of the first WallPanel card", "function getDashboardWallpanelConfig")}
 		${part("const cardStyles", "if (!customElements.get(wallpanelCardType))")}
 		return { WallpanelCard, WallpanelCardEditor, readSettings, validateSettings, applySettings, extractWallpanelConfig };`
-	)(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5);
+	)(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
 
 const type = "custom:wallpanel-card";
 function edit(cardConfig, changes) {
@@ -184,14 +190,76 @@ test("the picture hint shows the screen size of the device", () => {
 	assert.match(editor.form.computeHelper({ name: "media" }), /This device is 720 × 480 pixels\.$/);
 });
 
-test("the card is only visible while editing", () => {
+test("a card limited to its page is only used on that page", () => {
+	const views = [
+		{ path: "home", cards: [{ type: "tile" }] },
+		{ path: "photos", cards: [{ type, idle_time: 10, only_this_page: true }] },
+		{ cards: [{ type, idle_time: 60 }] }
+	];
+	const idleTime = (view, list = views) => extractWallpanelConfig({ views: list }, view).idle_time;
+	assert.equal(idleTime("photos"), 10);
+	assert.equal(idleTime("home"), 60, "Other pages use the card for the whole dashboard");
+	assert.equal(idleTime("2"), 60);
+	assert.equal(idleTime("home", views.slice(0, 2)), undefined);
+	assert.equal(idleTime("1", views.slice(0, 2)), 10, "Views can be opened by index");
+	assert.equal(idleTime(null), 60);
+});
+
+function createCard(cardConfig, userId = "1") {
 	const card = new WallpanelCard();
-	card.setConfig({ type });
-	card.connectedCallback();
+	card.setConfig({ type, ...cardConfig });
+	card.hass = { user: { id: userId } };
+	return card;
+}
+
+test("the card is only visible while editing by default", () => {
+	const card = createCard({});
 	assert.equal(card.hidden, true);
 	card.preview = true;
 	assert.equal(card.hidden, false);
 	assert.deepEqual(card.events.at(-1).detail, { value: true });
 	card.preview = false;
 	assert.equal(card.hidden, true);
+});
+
+test("the card can be a button that starts the screensaver", () => {
+	const card = createCard({ only_visible_while_editing: false, name: "Photos", icon: "mdi:image" });
+	assert.equal(card.hidden, false);
+	const [, button] = card.shadowRoot.children;
+	assert.equal(button.children[0].attributes.icon, "mdi:image");
+	assert.deepEqual(button.children[1].children, ["Photos"]);
+	starts = 0;
+	button.listeners.click();
+	assert.equal(starts, 1);
+	button.listeners.keydown({ key: "Enter" });
+	button.listeners.keydown({ key: "a" });
+	assert.equal(starts, 2);
+	card.preview = true;
+	button.listeners.click();
+	assert.equal(starts, 2, "The button does nothing while editing");
+});
+
+test("the button is hidden when it would do nothing", () => {
+	const visible = { only_visible_while_editing: false };
+	assert.equal(createCard({ ...visible, users: ["2"] }).hidden, true);
+	assert.equal(createCard({ ...visible, users: ["2"] }, "2").hidden, false);
+	assert.equal(createCard({ ...visible, enabled: false }).hidden, true);
+});
+
+test("the editor only shows fields that have an effect", () => {
+	const { editor, change } = createEditor({ type, idle_time: 60, show_images: false });
+	const fields = () => editor.form.schema.map(({ name }) => name);
+	assert.ok(fields().includes("return_from_other_pages"));
+	assert.ok(!fields().includes("name") && !fields().includes("dim"));
+	change({ only_this_page: true });
+	assert.ok(!fields().includes("return_from_other_pages"));
+	change({ only_visible_while_editing: false });
+	assert.ok(fields().includes("name") && fields().includes("icon"));
+	assert.deepEqual(editor.events.at(-1).detail.config, {
+		type,
+		idle_time: 60,
+		show_images: false,
+		only_this_page: true,
+		only_visible_while_editing: false
+	});
 });

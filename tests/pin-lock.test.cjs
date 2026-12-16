@@ -453,6 +453,76 @@ test("a WallPanel card configures the dashboard for the chosen users", { skip },
 	]);
 });
 
+// Opens a view without changing the URL of the test page.
+const openPage = (previousPath, cardConfig) => {
+	const card = { type: "custom:wallpanel-card", show_images: false, alert_errors: false, ...cardConfig };
+	const config = cardConfig ? { views: [{ cards: [card] }] } : {};
+	return `
+  panelLovelace.lovelace = ${JSON.stringify({ config, rawConfig: config })};
+  currentLocation = new URL("${previousPath}", window.location.href).href;
+  activePanel = "previous";
+  locationChanged();
+  await wait(600);
+`;
+};
+
+test("a page can ask for the PIN when it is opened and be left without it", { skip }, () => {
+	runPhases([
+		{ enabled: false },
+		`
+  const paths = [];
+  const pushState = history.pushState;
+  history.pushState = (state, title, path) => paths.push(path);
+  ${openPage("/from/here", { pin: "0482", idle_time: 0, start_when_opened: true, fade_in_time: 3 })}
+  check(locked() && wallpanel.pinPadVisible(), "Opening the page asks for the PIN");
+  check(getComputedStyle(wallpanel).opacity === "1", "The page is covered without a fade");
+  wallpanel.stopScreensaver();
+  check(locked(), "Only the PIN or leaving the page ends the lock");
+  tapKey("Escape");
+  check(paths[0] === "/from/here", "Cancel goes back to the previous page");
+  history.pushState = pushState;
+  ${openPage("/x/test", null)}
+  check(!wallpanel.screensaverRunning() && !wallpanel.pinLock, "Another page is not locked");
+  check(wallpanel.getPinState().locked === false, "The lock does not come back after a reload");
+  ${openPage("/from/here", { pin: "0482", idle_time: 0, start_when_opened: true })}
+  enter("0482");
+  check(!wallpanel.screensaverRunning(), "The PIN opens the page");
+  await wait(1500);
+  check(!wallpanel.screensaverRunning(), "It does not start again while the page is open");
+`
+	]);
+});
+
+test("a lock started by the timeout cannot be left", { skip }, () => {
+	runPhases([
+		{ enabled: false },
+		`
+  ${openPage("/from/here", { pin: "0482", idle_time: 1, start_when_opened: true })}
+  enter("0482");
+  await wait(2500);
+  check(locked() && !wallpanel.pinLock.leavable, "The timeout locks the dashboard");
+  ${openPage("/x/test", null)}
+  check(locked(), "Opening another page keeps the lock");
+`
+	]);
+});
+
+test("a button starts the screensaver and mouse movement does not stop it immediately", { skip }, () => {
+	runPhases([
+		{ idle_time: 0 },
+		`
+  const move = () => document.body.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, composed: true, clientX: 50, clientY: 300 }));
+  wallpanel.startFromButton();
+  await wait(100);
+  move();
+  check(locked(), "The screensaver is shown");
+  await wait(2200);
+  move();
+  check(!wallpanel.screensaverRunning(), "Later movement stops it as usual");
+`
+	]);
+});
+
 test("an unusable PIN is reported and does not lock", { skip }, () => {
 	runPhases([
 		{ pin: "12" },

@@ -183,7 +183,7 @@ wallpanel:
 ## URL query parameters
 It is also possible to pass configuration parameters in the query string.
 These parameters (**wp_<parameter\>**) will override the corresponding properties in the yaml configuration.
-Use JSON syntax for the values.
+Only options that take a boolean or a number, and `profile`, can be set this way.
 
 **Example**:
 `http://hass:8123/lovelace/default_view?wp_hide_sidebar=false`

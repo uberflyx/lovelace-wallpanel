@@ -365,6 +365,35 @@ test("the PIN can come from an input_text helper", { skip }, () => {
 	]);
 });
 
+test("URL parameters cannot set URLs, HTML, code or placeholders", { skip }, () => {
+	const query = new URLSearchParams({
+		wp_idle_time: "77",
+		wp_profile: "${entity:input_text.pin}",
+		wp_pin_title: "${entity:input_text.pin}",
+		wp_image_url: "https://example.com/?${entity:input_text.pin}",
+		wp_image_info_template: "<img src=x onerror=alert(1)>",
+		wp_disable_screensaver_on_browser_mod_popup_func: "return true",
+		wp_custom_css: "* { display: none }",
+		wp_cards: '[{"type":"iframe","url":"https://example.com"}]',
+		wp_profiles: '{"user.panel":{"pin":""}}',
+		wp_config_entity: "sensor.other",
+		wp_pin: "1234"
+	});
+	runPhases([
+		{ pin: "0482" },
+		`
+  check(config.idle_time === 77, "Numbers are accepted");
+  check(configuredPin === "0482", "The PIN is unchanged");
+  for (const key of ["profile", "pin_title", "image_url", "image_info_template", "custom_css", "cards", "config_entity",
+    "disable_screensaver_on_browser_mod_popup_func"]) {
+    check(JSON.stringify(config[key]) === JSON.stringify(defaultConfig[key]), key + " keeps its default");
+  }
+  check(wallpanel.disable_screensaver_on_browser_mod_popup_function === null, "No code is created");
+`,
+		"?" + query
+	]);
+});
+
 test("an unusable PIN is reported and does not lock", { skip }, () => {
 	runPhases([
 		{ pin: "12" },

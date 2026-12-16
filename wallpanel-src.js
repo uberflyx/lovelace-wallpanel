@@ -1306,6 +1306,16 @@ function warnAboutLegacyTouchZones() {
 	);
 }
 
+// URL parameters can come from a link on another website. Only accept options that
+// cannot contain URLs, HTML, code, or entity placeholders.
+function isUrlOption(key) {
+	return (
+		["boolean", "number"].includes(typeof defaultConfig[key]) ||
+		deprecatedTouchZoneOptions.includes(key) ||
+		key === "profile"
+	);
+}
+
 // Returns the PIN as a string, or an empty string if it is not set or not usable.
 function parsePin(pin) {
 	if (pin === undefined || pin === null || pin === "") return "";
@@ -1340,15 +1350,15 @@ function updateConfig() {
 	for (let [key, value] of params) {
 		if (key.startsWith("wp_")) {
 			key = key.substring(3);
-			// Keep button action definitions out of URL overrides, including profile overrides.
-			if (key === "screensaver_buttons") continue;
-			// The PIN must not be readable from, or removable with, the URL.
-			if (key === "pin") continue;
 			if (renamedConfigOptions[key]) {
 				logger.warn(
 					`The configuration option '${key}' has been renamed to '${renamedConfigOptions[key]}'. Please update your wallpanel configuration accordingly.`
 				);
 				key = renamedConfigOptions[key];
+			}
+			if (key in defaultConfig && !isUrlOption(key)) {
+				logger.warn(`The configuration option '${key}' cannot be set with a URL parameter`);
+				continue;
 			}
 			if (key in defaultConfig && value) {
 				// Convert to the right type
@@ -1357,24 +1367,8 @@ function updateConfig() {
 				} catch {
 					// Invalid JSON, just take the string
 				}
-				if (key === "profiles" && isObject(value)) {
-					for (const profile of Object.values(value)) {
-						if (isObject(profile)) {
-							delete profile.screensaver_buttons;
-							delete profile.pin;
-						}
-					}
-				}
 				const defaultValue = defaultConfig[key];
-				if (Array.isArray(defaultValue)) {
-					if (Array.isArray(value)) {
-						paramConfig[key] = value;
-					} else if (typeof value === "string") {
-						paramConfig[key] = value.split(",").map((item) => item.trim());
-					} else {
-						paramConfig[key] = [value];
-					}
-				} else if (typeof defaultValue === "boolean") {
+				if (typeof defaultValue === "boolean") {
 					paramConfig[key] = ["true", "on", "yes", "1"].includes(String(value));
 				} else if (typeof defaultValue === "number" || deprecatedTouchZoneOptions.includes(key)) {
 					const num = Number(value);
@@ -1383,8 +1377,8 @@ function updateConfig() {
 					} else {
 						logger.warn(`Invalid numeric wp_ param '${key}': ${value}`);
 					}
-				} else {
-					paramConfig[key] = value;
+				} else if (/^[\w.-]+$/.test(String(value))) {
+					paramConfig[key] = String(value);
 				}
 			}
 		}

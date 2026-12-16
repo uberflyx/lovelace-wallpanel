@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.8";
+const version = "4.70.0-uberflyx.9";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7233,11 +7233,20 @@ class WallpanelCardEditor extends HTMLElement {
 		}
 	}
 
+	// The button is only shown to the users for whom WallPanel is enabled.
+	isButtonHiddenForCurrentUser() {
+		const { users, only_visible_while_editing: onlyWhileEditing } = this.settings;
+		return !onlyWhileEditing && users.length > 0 && !users.includes(this.__hass?.user?.id);
+	}
+
 	createForm() {
 		this.form = document.createElement("ha-form");
 		this.form.computeLabel = (field) => cardEditorFields[field.name].label;
 		this.form.computeHelper = (field) => {
 			const { helper } = cardEditorFields[field.name];
+			if (field.name === "only_visible_while_editing" && this.isButtonHiddenForCurrentUser()) {
+				return `${helper} You will not see the button with this login, because you are not one of the chosen users.`;
+			}
 			if (field.name !== "media") return helper;
 			const [width, height] = [screen.width, screen.height].map((size) => Math.round(size * devicePixelRatio));
 			return `${helper} This device is ${width} × ${height} pixels.`;

@@ -196,7 +196,7 @@ The card has these additional options:
 | Option | Description | Default |
 | --- | --- | --- |
 | `only_this_page` | Use the card only for the page (view) it is on. Such a card takes precedence over a card for the whole dashboard. | `false` |
-| `only_visible_while_editing` | Set it to `false` to show the card as a button that starts the screensaver. | `true` |
+| `only_visible_while_editing` | Set it to `false` to show the card as a button that starts the screensaver. With `users`, only these users see the button. | `true` |
 | `name` | Name of the button. | `WallPanel` |
 | `icon` | Icon of the button. | `mdi:tablet-dashboard` |
 

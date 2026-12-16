@@ -62,10 +62,10 @@ function edit(cardConfig, changes) {
 	assert.deepEqual(validateSettings(settings, previous), {});
 	return applySettings(cardConfig, settings, previous);
 }
-function createEditor(cardConfig, users = []) {
+function createEditor(cardConfig, users = [], userId = "1") {
 	const editor = new WallpanelCardEditor();
 	editor.setConfig(cardConfig);
-	editor.hass = { callWS: async () => users };
+	editor.hass = { user: { id: userId }, callWS: async () => users };
 	const change = (changes) =>
 		editor.form.listeners["value-changed"]({
 			stopPropagation() {},
@@ -183,6 +183,16 @@ test("users can be chosen once they are known", async () => {
 	assert.deepEqual(field().selector.select.options, [{ value: "1", label: "House" }]);
 	change({ users: ["1"] });
 	assert.deepEqual(editor.events[0].detail.config, { type, users: ["1"] });
+});
+
+test("the editor says when the button is hidden for the current user", () => {
+	const helper = (cardConfig, userId) =>
+		createEditor({ type, ...cardConfig }, [], userId).editor.form.computeHelper({ name: "only_visible_while_editing" });
+	const button = { only_visible_while_editing: false };
+	assert.match(helper({ ...button, users: ["2"] }), /You will not see the button with this login/);
+	for (const text of [helper(button), helper({ users: ["2"] }), helper({ ...button, users: ["2"] }, "2")]) {
+		assert.doesNotMatch(text, /You will not see/);
+	}
 });
 
 test("the picture hint shows the screen size of the device", () => {

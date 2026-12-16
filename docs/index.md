@@ -17,7 +17,7 @@ WallPanel is a configurable extension that features:
 - Screen wake lock
 - Motion detection
 - PIN lock
-- Settings card for the most common options
+- Card editor for the most common options
 
 You can use images and videos from the following sources:
 

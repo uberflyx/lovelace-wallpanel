@@ -5,6 +5,7 @@ You can set the following configuration parameters for every individual Home Ass
 | ---------------------------------| ------------------------------------------------------------------------------------------------------ | --------- |
 | enabled                          | Enable WallPanel? <br>*You will need to set this to **true** to activate the wall panel for the dashboard.* | false   |
 | enabled_on_views                 | Enable WallPanel on the named views (path) only. See [Enable WallPanel on specific Views](configuration.md#enable-wallpanel-on-specific-views) for details. | []   |
+| users                            | IDs of the users for whom WallPanel is enabled. Empty for all users.                                   | []         |
 | debug                            | Enable debug mode?                                                                                     | false     |
 | wait_for_browser_mod_time        | How long to wait for browser_mod to be available (in seconds)? This config attribute can only be set in the main configuration and not in profiles, user-specific or device-specific. | 0.25      |
 | log_level_console                | Log level to use for logging to the browser console (error / warning / info / debug).                  | info      |
@@ -20,6 +21,7 @@ You can set the following configuration parameters for every individual Home Ass
 | keep_fullscreen                  | Keep fullscreen active if the wallpanel is deactivated, for instance when disabled in a view.          | true      |
 | z_index                          | Wallpanels base CSS z-index.                                                                           | 1000      |
 | idle_time                        | Time in seconds after which the screensaver will start (0 = screensaver disabled).                     | 15        |
+| return_from_other_pages          | Return to this dashboard and start the screensaver after `idle_time` if another page without a WallPanel configuration was left open. | false      |
 | fade_in_time                     | Screensaver fade-in time in seconds.                                                                   | 3.0       |
 | fade_out_time_motion_detected    | Screensaver fade-out time in seconds when the screensaver is stopped because motion is detected.       | 1.0       |
 | fade_out_time_screensaver_entity | Screensaver fade-out time in seconds when the screensaver is turned off by the screensaver entity.      | 3.0       |
@@ -180,27 +182,26 @@ wallpanel:
       text-shadow: '-2px -2px 0 #03a9f4, 2px -2px 0 #03a9f4, -2px 2px 0 #03a9f4, 2px 2px 0 #03a9f4'
 ```
 
-## Settings card
-The most common options can also be edited with a dashboard card: the screensaver timeout, the [PIN](screensaver.md#pin-lock) and the background.
-Add the card "WallPanel settings" to a dashboard that only administrators use:
+## WallPanel card
+The most common options can also be edited in the Home Assistant interface:
+
+1. Edit the dashboard and add the card "WallPanel".
+2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock) and the background in the card editor.
+
+The card is only visible while you edit the dashboard. Its options apply to the whole dashboard, so one card per dashboard is enough. They override the options in the `wallpanel` section of the dashboard configuration.
+
+All other options can be added in the code editor of the card:
 
 ```yaml
-type: custom:wallpanel-settings-card
-title: Kitchen panel
-dashboards:
-  - kitchen-panel
-  - all-rooms
-profile: user.kitchen
+type: custom:wallpanel-card
+idle_time: 120
+users:
+  - 3a1f0c5d7b2e4f6890ab12cd34ef5678
+cards:
+  - type: clock
 ```
 
-| Option | Description |
-| --- | --- |
-| `dashboards` | Required list of dashboard URL paths. The card shows the settings of the first dashboard and saves them to all of them. |
-| `profile` | [Profile](#profiles) to edit. Without it, the card edits the main configuration. |
-| `title` | Card title. |
-
-Open the card on the wall panel to see its screen size below the picture field.
-The card changes only the options it shows and keeps the rest of the configuration. Dashboards in YAML mode cannot be saved.
+Open the card editor on the wall panel to see its screen size below the picture field.
 
 ## URL query parameters
 It is also possible to pass configuration parameters in the query string.

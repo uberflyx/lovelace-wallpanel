@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.5";
+const version = "4.70.0-uberflyx.6";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -11,6 +11,7 @@ const maxMediaListRateLimitRetryDelay = 3600000;
 const defaultConfig = {
 	enabled: false,
 	enabled_on_views: [],
+	users: [],
 	debug: false,
 	wait_for_browser_mod_time: 0.25,
 	log_level_console: "info",
@@ -27,6 +28,7 @@ const defaultConfig = {
 	keep_fullscreen: true,
 	z_index: 1000,
 	idle_time: 15,
+	return_from_other_pages: false,
 	fade_in_time: 3.0,
 	fade_out_time_motion_detected: 1.0,
 	fade_out_time_screensaver_entity: 3.0,
@@ -198,6 +200,7 @@ const screensaverButtonStyles = `
 	}
 `;
 
+const wallpanelCardType = "wallpanel-card";
 const pinLockStorageKey = "wallpanel-pin-lock";
 const pinAttemptsBeforeDelay = 5;
 const pinRetryDelay = 30000;
@@ -320,6 +323,7 @@ let dashboardConfig = {};
 let config = {};
 let configuredPin = "";
 let currentLocation = null;
+let idleReturn = null;
 let activePanel = null;
 let activeTab = null;
 let wallpanelContainer = null;
@@ -1438,6 +1442,10 @@ function updateConfig() {
 		logger.debug(`Config set from entity ${config.config_entity}:`, redactPins(liveConfig));
 	}
 
+	if (config.users.length && !config.users.includes(userId)) {
+		config.enabled = false;
+	}
+
 	// Keep the PIN out of the config object, which is shown in debug mode.
 	configuredPin = config.enabled ? parsePin(config.pin) : "";
 	config.pin = configuredPin ? "***" : "";
@@ -1592,28 +1600,39 @@ function getHaPanelLovelace() {
 	}
 }
 
-function getDashboardWallpanelConfig(keys = []) {
-	const pl = getHaPanelLovelace();
+// Returns the configuration of the first WallPanel card in a list of cards.
+function findWallpanelCard(cards) {
+	for (const card of cards || []) {
+		if (card?.type === `custom:${wallpanelCardType}`) return card;
+		const nestedCard = findWallpanelCard(card?.cards);
+		if (nestedCard) return nestedCard;
+	}
+	return null;
+}
+
+// Combines the wallpanel options of a dashboard with those of its WallPanel card.
+function extractWallpanelConfig(dashboard) {
 	const conf = {};
-	if (pl && pl.lovelace) {
-		let wallpanelConfig;
-		if (pl.lovelace.config && pl.lovelace.config.wallpanel) {
-			wallpanelConfig = pl.lovelace.config.wallpanel;
-		} else if (pl.lovelace.rawConfig && pl.lovelace.rawConfig.wallpanel) {
-			wallpanelConfig = pl.lovelace.rawConfig.wallpanel;
-		}
-		if (wallpanelConfig) {
-			if (keys.length === 0) {
-				keys = Object.keys(wallpanelConfig);
+	const card = findWallpanelCard(
+		(dashboard?.views || []).flatMap((view) => [
+			...(view.cards || []),
+			...(view.sections || []).flatMap((section) => section.cards || [])
+		])
+	);
+	for (const source of [dashboard?.wallpanel, card && { enabled: true, ...card }]) {
+		for (const key in source) {
+			if (key in defaultConfig || key in renamedConfigOptions) {
+				conf[key] = source[key];
 			}
-			keys.forEach((key) => {
-				if (key in defaultConfig || key in renamedConfigOptions) {
-					conf[key] = wallpanelConfig[key];
-				}
-			});
 		}
 	}
 	return conf;
+}
+
+function getDashboardWallpanelConfig() {
+	const lovelace = getHaPanelLovelace()?.lovelace;
+	const conf = extractWallpanelConfig(lovelace?.config);
+	return Object.keys(conf).length ? conf : extractWallpanelConfig(lovelace?.rawConfig);
 }
 
 function setSidebarVisibility(hidden) {
@@ -2058,7 +2077,19 @@ function initWallpanel() {
 			return false;
 		}
 
+		// Pages without a WallPanel configuration have no screensaver. Go back to the last
+		// dashboard that has one, where the timer then starts the screensaver.
+		returnFromOtherPage() {
+			if (!idleReturn || !activePanel || activePanel === idleReturn.panel || this.screensaverRunning()) return;
+			if (config.enabled && Object.keys(dashboardConfig).length) return;
+			if (new URLSearchParams(window.location.search).get("edit") == "1") return;
+			if (Date.now() - this.idleSince < idleReturn.idleTime * 1000) return;
+			logger.debug(`Idle on another page, returning to ${idleReturn.path}`);
+			navigate(idleReturn.path, false);
+		}
+
 		timer() {
+			this.returnFromOtherPage();
 			if (!config.enabled || !activePanel) {
 				return;
 			}
@@ -6635,6 +6666,10 @@ function reconfigure() {
 	updateConfig();
 
 	if (isActive()) {
+		idleReturn =
+			config.return_from_other_pages && config.idle_time > 0
+				? { panel: activePanel, path: window.location.pathname, idleTime: config.idle_time }
+				: null;
 		activateWallpanel();
 		wallpanel.restorePinLock();
 	} else {
@@ -6753,7 +6788,7 @@ function waitForEnv(callback, startTime = null, keepWaiting = false) {
 	}
 
 	if (!window.browser_mod) {
-		let waitTime = getDashboardWallpanelConfig(["wait_for_browser_mod_time"])["wait_for_browser_mod_time"];
+		let waitTime = getDashboardWallpanelConfig()["wait_for_browser_mod_time"];
 		if (waitTime === undefined) {
 			waitTime = defaultConfig["wait_for_browser_mod_time"];
 		}
@@ -6818,14 +6853,7 @@ function startup() {
 					url_path: event.data.url_path
 				})
 				.then((data) => {
-					dashboardConfig = {};
-					if (data.wallpanel) {
-						for (const key in data.wallpanel) {
-							if (key in defaultConfig || key in renamedConfigOptions) {
-								dashboardConfig[key] = data.wallpanel[key];
-							}
-						}
-					}
+					dashboardConfig = extractWallpanelConfig(data);
 					reconfigure();
 				});
 		}
@@ -6834,27 +6862,39 @@ function startup() {
 	setTimeout(locationChanged, 0);
 }
 
-const settingsCardStyles = `
-	.content {
+const cardStyles = `
+	ha-card {
 		display: flex;
-		flex-direction: column;
-		gap: 16px;
-		padding: 16px;
+		align-items: center;
+		gap: 12px;
+		padding: 12px 16px;
+		height: 100%;
+		box-sizing: border-box;
 	}
-	.actions {
-		display: flex;
-		justify-content: flex-end;
+	ha-icon {
+		color: var(--secondary-text-color);
 	}
-	[hidden] {
-		display: none;
+	.hint {
+		color: var(--secondary-text-color);
+		font-size: 0.9em;
 	}
 `;
-const settingsCardFields = {
+const cardEditorFields = {
 	enabled: { label: "Show the idle screen", selector: { boolean: {} } },
+	users: {
+		label: "Only for these users",
+		helper: "Leave empty for everyone.",
+		selector: { select: { multiple: true, mode: "dropdown", options: [] } }
+	},
 	idle_time: {
 		label: "Start after",
 		helper: "Time without a touch. 0 turns the timer off.",
 		selector: { number: { min: 0, max: 86400, mode: "box", unit_of_measurement: "seconds" } }
+	},
+	return_from_other_pages: {
+		label: "Return from other pages",
+		helper: "Also starts the idle screen when another page was left open.",
+		selector: { boolean: {} }
 	},
 	pin: {
 		label: "PIN",
@@ -6890,243 +6930,234 @@ const settingsCardFields = {
 		selector: { number: { min: 0, max: 90, step: 5, mode: "slider", unit_of_measurement: "%" } }
 	}
 };
+const plainCardOptions = ["enabled", "users", "idle_time", "return_from_other_pages", "display_time"];
 
-// Reads the settings that can be edited in the settings card from a wallpanel configuration.
-function readSettings(wallpanelConfig) {
-	const value = (key) => wallpanelConfig[key] ?? defaultConfig[key];
-	const imageUrl = normalizeImageUrl(value("image_url")) || "";
+// Converts the configuration of a WallPanel card to the values of its editor.
+function readSettings(cardConfig) {
+	const options = { ...defaultConfig, enabled: true, ...cardConfig };
+	const imageUrl = normalizeImageUrl(options.image_url) || "";
 	const isMedia = imageUrl.startsWith("media-source://");
-	const overlay = wallpanelConfig.style?.["wallpanel-screensaver-image-overlay"]?.background;
+	const overlay = options.style["wallpanel-screensaver-image-overlay"]?.background;
 	const dim = /^rgba\(0, 0, 0, (0(?:\.\d+)?)\)$/.exec(overlay);
-	return {
-		enabled: value("enabled"),
-		idle_time: value("idle_time"),
-		pin: String(value("pin") ?? ""),
-		background: !value("show_images") || !imageUrl ? "none" : isMedia ? "media" : "url",
+	const settings = {
+		pin: String(options.pin ?? ""),
+		background: !options.show_images || !imageUrl ? "none" : isMedia ? "media" : "url",
 		media: isMedia
 			? {
 					media_content_id: imageUrl,
-					media_content_type: value("media_type") === "image" ? "image" : "directory",
+					media_content_type: options.media_type === "image" ? "image" : "directory",
 					metadata: { title: decodeURIComponent(imageUrl.split("/").pop()) }
 				}
 			: undefined,
 		url: isMedia ? "" : imageUrl,
-		display_time: value("display_time"),
 		dim: dim ? Math.round(dim[1] * 100) : 0
 	};
+	for (const key of plainCardOptions) {
+		settings[key] = options[key];
+	}
+	return settings;
 }
 
 // Returns error messages by field. Values that were not changed are always accepted, so
-// options that the card does not know, such as an Immich URL, are kept.
+// options that the editor does not know, such as an Immich URL, are kept.
 function validateSettings(settings, previous) {
 	const errors = {};
 	if (settings.pin && settings.pin !== previous.pin && !/^\d{4,12}$/.test(settings.pin)) {
-		errors.pin = "Enter 4 to 12 digits";
+		errors.pin = "Not saved. Enter 4 to 12 digits.";
 	}
 	if (settings.background === "media" && !settings.media?.media_content_id?.startsWith("media-source://")) {
-		errors.media = "Choose a picture or folder";
+		errors.media = "Choose a picture or folder.";
 	}
 	if (settings.background === "url" && settings.url !== previous.url && !/^https?:\/\/\S+$/.test(settings.url || "")) {
-		errors.url = "Enter an address that starts with http:// or https://";
+		errors.url = "Not saved. Enter an address that starts with http:// or https://.";
 	}
 	return errors;
 }
 
-// Changes only the options that are edited in the settings card.
-function applySettings(wallpanelConfig, settings, previous) {
-	for (const key of ["enabled", "idle_time", "display_time"]) {
-		if (settings[key] !== previous[key]) wallpanelConfig[key] = settings[key];
+// Returns a card configuration in which only the changed settings are different.
+function applySettings(cardConfig, settings, previous) {
+	const result = { ...cardConfig };
+	for (const key of plainCardOptions) {
+		if (JSON.stringify(settings[key]) !== JSON.stringify(previous[key])) result[key] = settings[key];
 	}
 	if (settings.pin !== previous.pin) {
-		if (settings.pin) wallpanelConfig.pin = settings.pin;
-		else delete wallpanelConfig.pin;
+		if (settings.pin) result.pin = settings.pin;
+		else delete result.pin;
 	}
-	wallpanelConfig.show_images = settings.background !== "none";
-	if (settings.background === "media" && settings.media.media_content_id !== previous.media?.media_content_id) {
-		wallpanelConfig.image_url = settings.media.media_content_id;
-		wallpanelConfig.media_type = settings.media.media_content_type?.startsWith("image") ? "image" : "auto";
+	if (settings.background !== previous.background) {
+		result.show_images = settings.background !== "none";
 	}
-	if (settings.background === "url" && settings.url !== previous.url) {
-		wallpanelConfig.image_url = settings.url;
-		wallpanelConfig.media_type = "auto";
+	const isMedia = settings.background === "media";
+	const imageUrl = isMedia ? settings.media.media_content_id : settings.url;
+	if (settings.background !== "none" && imageUrl !== (isMedia ? previous.media?.media_content_id : previous.url)) {
+		result.image_url = imageUrl;
+		result.media_type = isMedia && settings.media.media_content_type?.startsWith("image") ? "image" : "auto";
 	}
 	if (settings.dim !== previous.dim) {
 		const overlay = "wallpanel-screensaver-image-overlay";
-		wallpanelConfig.style = { ...wallpanelConfig.style };
-		wallpanelConfig.style[overlay] = {
-			...wallpanelConfig.style[overlay],
-			background: `rgba(0, 0, 0, ${settings.dim / 100})`
+		result.style = {
+			...result.style,
+			[overlay]: { ...result.style?.[overlay], background: `rgba(0, 0, 0, ${settings.dim / 100})` }
 		};
+	}
+	return result;
+}
+
+// Holds the WallPanel configuration of a dashboard. Only visible while editing the dashboard.
+class WallpanelCard extends HTMLElement {
+	static getStubConfig() {
+		return { idle_time: 120, show_images: false };
+	}
+
+	static getConfigElement() {
+		return document.createElement(`${wallpanelCardType}-editor`);
+	}
+
+	connectedCallback() {
+		if (!this.shadowRoot) {
+			const style = document.createElement("style");
+			style.textContent = cardStyles;
+			const card = document.createElement("ha-card");
+			const icon = document.createElement("ha-icon");
+			icon.setAttribute("icon", "mdi:tablet-dashboard");
+			const text = document.createElement("div");
+			const hint = document.createElement("div");
+			hint.className = "hint";
+			hint.textContent = "Only visible while editing";
+			text.append("WallPanel", hint);
+			card.append(icon, text);
+			this.attachShadow({ mode: "open" }).append(style, card);
+		}
+		this.updateVisibility();
+	}
+
+	// Set by Home Assistant to true while the dashboard is being edited.
+	set preview(preview) {
+		this._preview = preview;
+		this.updateVisibility();
+	}
+
+	get preview() {
+		return this._preview;
+	}
+
+	updateVisibility() {
+		const hidden = !this._preview;
+		if (this.hidden === hidden) return;
+		this.hidden = hidden;
+		this.style.display = hidden ? "none" : "block";
+		this.dispatchEvent(
+			new CustomEvent("card-visibility-changed", { detail: { value: !hidden }, bubbles: true, composed: true })
+		);
+	}
+
+	// WallPanel reads the configuration from the dashboard, not from the card element.
+	setConfig() {}
+
+	getCardSize() {
+		return 1;
+	}
+
+	getGridOptions() {
+		return { columns: 12, rows: 1 };
 	}
 }
 
-// Dashboard card to edit the most common options of one or more dashboards.
-class WallpanelSettingsCard extends HTMLElement {
-	static getStubConfig() {
-		return { dashboards: [window.location.pathname.split("/")[1]] };
-	}
-
+class WallpanelCardEditor extends HTMLElement {
 	setConfig(cardConfig) {
-		if (!Array.isArray(cardConfig.dashboards) || !cardConfig.dashboards.length) {
-			throw new Error("Set 'dashboards' to a list of dashboard URL paths");
-		}
+		// Home Assistant returns every change that was sent. Keep the input in that case.
+		if (JSON.stringify(cardConfig) === JSON.stringify(this.cardConfig)) return;
 		this.cardConfig = cardConfig;
-		this.settings = null;
-		this.render();
-		if (this.__hass) this.load();
+		this.previous = readSettings(cardConfig);
+		this.settings = this.previous;
+		this.updateForm();
 	}
 
 	set hass(hass) {
 		const firstUpdate = !this.__hass;
 		this.__hass = hass;
+		if (firstUpdate) this.loadUsers();
 		if (this.form) this.form.hass = hass;
-		if (firstUpdate && this.cardConfig) this.load();
 	}
 
-	getCardSize() {
-		return 8;
+	connectedCallback() {
+		this.updateForm();
 	}
 
-	render() {
-		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-		const style = document.createElement("style");
-		style.textContent = settingsCardStyles;
-		const card = document.createElement("ha-card");
-		card.header = this.cardConfig.title ?? "WallPanel";
-		const content = document.createElement("div");
-		content.className = "content";
+	async loadUsers() {
+		try {
+			const users = await this.__hass.callWS({ type: "config/auth/list" });
+			this.userOptions = users
+				.filter((user) => !user.system_generated)
+				.map((user) => ({ value: user.id, label: user.name || user.username || user.id }));
+			this.updateForm();
+		} catch (error) {
+			logger.debug("Failed to load users:", error);
+		}
+	}
 
-		this.message = document.createElement("ha-alert");
-		this.message.hidden = true;
+	createForm() {
 		this.form = document.createElement("ha-form");
-		this.form.hidden = true;
-		this.form.schema = [];
-		this.form.computeLabel = (field) => settingsCardFields[field.name].label;
+		this.form.computeLabel = (field) => cardEditorFields[field.name].label;
 		this.form.computeHelper = (field) => {
-			const { helper } = settingsCardFields[field.name];
-			return field.name === "media" ? `${helper} ${this.getScreenSizeHint()}` : helper;
+			const { helper } = cardEditorFields[field.name];
+			if (field.name !== "media") return helper;
+			const [width, height] = [screen.width, screen.height].map((size) => Math.round(size * devicePixelRatio));
+			return `${helper} This device is ${width} × ${height} pixels.`;
 		};
 		this.form.computeError = (error) => error;
 		this.form.addEventListener("value-changed", (event) => {
 			event.stopPropagation();
-			this.settings = { ...this.settings, ...event.detail.value };
-			this.showMessage();
-			this.updateForm();
+			this.changeSettings(event.detail.value);
 		});
-		const actions = document.createElement("div");
-		actions.className = "actions";
-		this.saveButton = document.createElement("ha-button");
-		this.saveButton.textContent = "Save";
-		this.saveButton.disabled = true;
-		this.saveButton.addEventListener("click", () => this.save());
-
-		actions.appendChild(this.saveButton);
-		content.append(this.message, this.form, actions);
-		card.appendChild(content);
-		this.shadowRoot.replaceChildren(style, card);
-	}
-
-	getScreenSizeHint() {
-		const [width, height] = [screen.width, screen.height].map((size) => Math.round(size * devicePixelRatio));
-		return `This device is ${width} × ${height} pixels.`;
-	}
-
-	showMessage(type, text = "") {
-		this.message.hidden = !text;
-		this.message.alertType = type;
-		this.message.textContent = text;
+		this.appendChild(this.form);
 	}
 
 	updateForm(errors = {}) {
+		if (!this.isConnected || !this.settings) return;
+		if (!this.form) this.createForm();
 		const { background } = this.settings;
 		const hidden = {
+			users: !this.userOptions,
 			media: background !== "media",
 			url: background !== "url",
 			display_time: background === "none",
 			dim: background === "none"
 		};
 		this.form.hass = this.__hass;
-		this.form.schema = Object.entries(settingsCardFields)
+		this.form.schema = Object.entries(cardEditorFields)
 			.filter(([name]) => !hidden[name])
-			.map(([name, { selector, required }]) => ({ name, selector, required }));
+			.map(([name, { selector, required }]) => ({
+				name,
+				required,
+				selector: name === "users" ? { select: { ...selector.select, options: this.userOptions } } : selector
+			}));
 		this.form.data = this.settings;
 		this.form.error = errors;
-		this.form.hidden = false;
-		this.saveButton.disabled = false;
 	}
 
-	async fetchDashboard(dashboard) {
-		const dashboardConfig = await this.__hass.callWS({
-			type: "lovelace/config",
-			url_path: dashboard === "lovelace" ? null : dashboard,
-			force: true
-		});
-		// The result can be shared with the frontend, so never change it directly.
-		return JSON.parse(JSON.stringify(dashboardConfig));
-	}
-
-	// The part of a dashboard configuration that the card edits. Created if it is missing.
-	getTarget(dashboardConfig) {
-		dashboardConfig.wallpanel ??= {};
-		const { profile } = this.cardConfig;
-		if (!profile) return dashboardConfig.wallpanel;
-		dashboardConfig.wallpanel.profiles ??= {};
-		dashboardConfig.wallpanel.profiles[profile] ??= {};
-		return dashboardConfig.wallpanel.profiles[profile];
-	}
-
-	async load() {
-		if (!this.__hass.user?.is_admin) {
-			this.showMessage("info", "Only administrators can change these settings.");
-			return;
-		}
-		try {
-			const dashboardConfig = await this.fetchDashboard(this.cardConfig.dashboards[0]);
-			this.previous = readSettings(this.getTarget(dashboardConfig));
-			this.settings = { ...this.previous };
-			this.updateForm();
-		} catch (error) {
-			this.showMessage("error", `Could not load the settings: ${error.message || error.code}`);
-		}
-	}
-
-	async save() {
+	changeSettings(changes) {
+		this.settings = { ...this.settings, ...changes };
 		const errors = validateSettings(this.settings, this.previous);
 		this.updateForm(errors);
-		if (Object.keys(errors).length) {
-			this.showMessage("error", "Nothing was saved. Check the marked fields.");
-			return;
-		}
-		this.saveButton.disabled = true;
-		let dashboard;
-		try {
-			for (dashboard of this.cardConfig.dashboards) {
-				// Read again right before saving to keep changes made elsewhere.
-				const dashboardConfig = await this.fetchDashboard(dashboard);
-				const target = this.getTarget(dashboardConfig);
-				applySettings(target, this.settings, readSettings(target));
-				await this.__hass.callWS({
-					type: "lovelace/config/save",
-					url_path: dashboard === "lovelace" ? null : dashboard,
-					config: dashboardConfig
-				});
-			}
-			this.previous = { ...this.settings };
-			this.showMessage("success", "Saved. Open panels update by themselves.");
-		} catch (error) {
-			this.showMessage("error", `Could not save dashboard '${dashboard}': ${error.message || error.code}`);
-		}
-		this.saveButton.disabled = false;
+		if (Object.keys(errors).length) return;
+		this.cardConfig = applySettings(this.cardConfig, this.settings, this.previous);
+		this.previous = this.settings;
+		this.dispatchEvent(
+			new CustomEvent("config-changed", { detail: { config: this.cardConfig }, bubbles: true, composed: true })
+		);
 	}
 }
 
-if (!customElements.get("wallpanel-settings-card")) {
-	customElements.define("wallpanel-settings-card", WallpanelSettingsCard);
+if (!customElements.get(wallpanelCardType)) {
+	customElements.define(wallpanelCardType, WallpanelCard);
+	customElements.define(`${wallpanelCardType}-editor`, WallpanelCardEditor);
 	window.customCards = window.customCards || [];
 	window.customCards.push({
-		type: "wallpanel-settings-card",
-		name: "WallPanel settings",
-		description: "Edit the idle screen, PIN and background of your wall panels"
+		type: wallpanelCardType,
+		name: "WallPanel",
+		description: "Idle screen with an optional PIN for wall panels",
+		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/"
 	});
 }
 

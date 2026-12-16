@@ -34,6 +34,6 @@
 		"test:dialogs": "node --test tests/more-info-dialog.test.cjs",
 		"test:interaction": "node --test tests/screensaver-interaction.test.cjs",
 		"test:pin": "node --test tests/pin-lock.test.cjs",
-		"test:settings": "node --test tests/settings-card.test.cjs"
+		"test:card": "node --test tests/wallpanel-card.test.cjs"
 	}
 }

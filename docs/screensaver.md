@@ -156,7 +156,7 @@ If you forget the PIN, remove it from the dashboard configuration and reload the
 
 !!! warning
     The PIN lock keeps children and visitors from using the dashboard. It is not a security feature: the PIN is stored unencrypted in the dashboard configuration, and the lock does not prevent leaving the browser or the app.
-    Dashboards without a WallPanel configuration do not lock by themselves. Hide the sidebar with `hide_sidebar: true` to keep the device on the locked dashboard.
+    Pages without a WallPanel configuration do not lock by themselves. Set `return_from_other_pages: true` to return to the dashboard and lock it when another page was left open.
 
 !!! note
     Cards, badges, and views can still be used without the PIN if `content_interaction` is enabled, and so can `screensaver_buttons`.

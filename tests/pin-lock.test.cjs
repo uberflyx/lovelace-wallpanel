@@ -394,6 +394,62 @@ test("URL parameters cannot set URLs, HTML, code or placeholders", { skip }, () 
 	]);
 });
 
+test("the idle screen returns and locks after another page was left open", { skip }, () => {
+	runPhases([
+		{ pin: "0482", idle_time: 2, return_from_other_pages: true },
+		`
+  const home = window.location.pathname;
+  const visit = async (panel, lovelace) => {
+    panelLovelace.lovelace = lovelace;
+    activePanel = panel;
+    dashboardConfig = {};
+    updateConfig();
+    wallpanel.idleSince = Date.now();
+    await wait(1200);
+  };
+  const paths = [];
+  const pushState = history.pushState;
+  history.pushState = (state, title, path) => paths.push(path);
+  check(idleReturn.path === home, "The dashboard is remembered");
+  await visit("history", undefined);
+  check(paths.length === 0, "Nothing happens before the timeout");
+  await wait(2000);
+  check(paths[0] === home, "The timeout returns to the dashboard");
+  check(!wallpanel.screensaverRunning(), "The screensaver does not start on the other page");
+  paths.length = 0;
+  await visit("other", { config: { wallpanel: { enabled: true, idle_time: 0 } } });
+  await wait(2500);
+  check(paths.length === 0, "A dashboard with its own WallPanel configuration is left alone");
+  history.pushState = pushState;
+  currentLocation = null;
+  panelLovelace.lovelace = { config: dashboard, rawConfig: dashboard };
+  locationChanged();
+  await wait(1500);
+  check(locked() && wallpanel.pinLock, "The dashboard locks after returning");
+`
+	]);
+});
+
+test("a WallPanel card configures the dashboard for the chosen users", { skip }, () => {
+	runPhases([
+		{},
+		`
+  const use = (card) => {
+    const config = { views: [{ cards: [{ type: "custom:wallpanel-card", ...card }] }] };
+    panelLovelace.lovelace = { config, rawConfig: config };
+    dashboardConfig = {};
+    reconfigure();
+  };
+  use({ idle_time: 33, pin: "0482" });
+  check(isActive() && config.idle_time === 33 && configuredPin === "0482", "The card is used");
+  use({ pin: "0482", users: ["2"] });
+  check(!isActive() && configuredPin === "", "Other users are not affected");
+  use({ pin: "0482", users: ["2", "1"] });
+  check(isActive() && configuredPin === "0482", "The chosen user is affected");
+`
+	]);
+});
+
 test("an unusable PIN is reported and does not lock", { skip }, () => {
 	runPhases([
 		{ pin: "12" },

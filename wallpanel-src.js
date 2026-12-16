@@ -5565,7 +5565,9 @@ function initWallpanel() {
 
 			this.debugBox.style.pointerEvents = "none";
 			if (fadeOutTime > 0) {
-				this.style.transition = `opacity ${Math.round(fadeOutTime * 1000)}ms ease-in-out`;
+				// Keep the background and cards visible until the fade-out is finished.
+				const duration = Math.round(fadeOutTime * 1000);
+				this.style.transition = `opacity ${duration}ms ease-in-out, visibility 0s linear ${duration}ms`;
 			} else {
 				this.style.transition = "";
 			}

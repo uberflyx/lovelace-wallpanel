@@ -1226,7 +1226,7 @@ function mergeConfig(target, ...sources) {
 						}
 					}
 					const state = configEntityStates[entityId];
-					logger.debug(`Replace ${match} with ${state}`);
+					logger.debug(`Replace ${match} with ${key === "pin" ? "***" : state}`);
 					return state;
 				}
 				function processValue(val) {

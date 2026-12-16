@@ -145,6 +145,13 @@ wallpanel:
       pin: '2580'
 ```
 
+To change the PIN from the Home Assistant interface, create a Text Helper (input_text) with a minimum length of 4, a maximum length of 12, and the display mode "Password", and use it as a [placeholder](configuration.md#dynamic-configuration-using-placeholders):
+
+```yaml
+wallpanel:
+  pin: '${entity:input_text.wallpanel_pin}'
+```
+
 If you forget the PIN, remove it from the dashboard configuration and reload the page on the locked device.
 
 !!! warning

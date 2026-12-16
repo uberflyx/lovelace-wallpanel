@@ -166,13 +166,13 @@ test("without a PIN a tap still ends the screensaver", { skip }, () => {
 
 test("only the correct PIN ends a locked screensaver", { skip }, () => {
 	runPhases([
-		{ pin: "0482", pin_title: "PIN, please", pin_pad_timeout: 5 },
+		{ pin: "0482", pin_title: "Kitchen PIN", pin_pad_timeout: 5 },
 		`
   await wallpanel.startScreensaver();
   check(locked() && !wallpanel.pinPadVisible(), "The PIN pad stays hidden until a tap");
   tapScreen();
   check(locked() && wallpanel.pinPadVisible(), "A tap shows the PIN pad");
-  check(wallpanel.pinTitle.textContent === "PIN, please", "The title is configurable");
+  check(wallpanel.pinTitle.textContent === "Kitchen PIN", "The title is configurable");
   enter("1111");
   check(locked() && wallpanel.pinPadVisible(), "A wrong PIN does not unlock");
   enter("04");
@@ -341,6 +341,26 @@ test("the PIN does not appear in the config object, logs or debug box", { skip }
     check(!JSON.stringify(logger.messages).includes(pin), "The downloadable log hides the PIN");
   }
   check(wallpanel.debugBox.innerHTML.includes("***"), "The debug box shows that a PIN is set");
+`
+	]);
+});
+
+test("the PIN can come from an input_text helper", { skip }, () => {
+	runPhases([
+		{ pin: "${entity:input_text.pin}", debug: true, log_level_console: "debug" },
+		`
+  check(configuredPin === "", "There is no lock while the helper is missing");
+  ha.hass.states["input_text.pin"] = { state: "0482" };
+  wallpanel.hass = ha.hass;
+  check(configuredPin === "0482", "The PIN follows the helper");
+  await wallpanel.startScreensaver();
+  ha.hass.states["input_text.pin"] = { state: "unavailable" };
+  wallpanel.hass = ha.hass;
+  check(locked(), "An unavailable helper does not end the lock");
+  tapScreen();
+  enter("0482");
+  check(!wallpanel.screensaverRunning(), "The last known PIN unlocks");
+  check(!consoleText.some((text) => text.includes("0482")), "The console hides the PIN");
 `
 	]);
 });

@@ -16,6 +16,7 @@ WallPanel is a configurable extension that features:
 - Hide the side and or top bar 
 - Screen wake lock
 - Motion detection
+- PIN lock
 
 You can use images and videos from the following sources:
 

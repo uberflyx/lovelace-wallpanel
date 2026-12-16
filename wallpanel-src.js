@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.1";
+const version = "4.70.0-uberflyx.2";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -54,7 +54,7 @@ const defaultConfig = {
 	disable_screensaver_when_assist_active: true,
 	show_images: true,
 	image_url: "https://picsum.photos/${width}/${height}?random=${timestamp}",
-	media_type: "auto", // auto / image / video (HTTP URLs only)
+	media_type: "auto", // auto / image / video (HTTP URLs and single items of a media source)
 	image_url_entity: "",
 	force_load_media_with_fetch: false,
 	stream_load_media: false,
@@ -3975,6 +3975,12 @@ function initWallpanel() {
 			const wp = this;
 
 			try {
+				if (["image", "video"].includes(config.media_type)) {
+					// A single media item instead of a folder
+					wp.resetMediaPathLists();
+					wp.mediaList = [mediaContentId];
+					return;
+				}
 				const pathLists = await wp.findMediaPathLists(mediaContentId);
 				if (config.media_order == "random_path") {
 					wp.updateRandomPathMediaLists(pathLists);
@@ -6826,6 +6832,293 @@ function startup() {
 	}, "lovelace_updated");
 
 	setTimeout(locationChanged, 0);
+}
+
+const settingsCardStyles = `
+	.content {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		padding: 16px;
+	}
+	.actions {
+		display: flex;
+		justify-content: flex-end;
+	}
+	[hidden] {
+		display: none;
+	}
+`;
+const settingsCardFields = {
+	enabled: { label: "Show the idle screen", selector: { boolean: {} } },
+	idle_time: {
+		label: "Start after",
+		helper: "Time without a touch. 0 turns the timer off.",
+		selector: { number: { min: 0, max: 86400, mode: "box", unit_of_measurement: "seconds" } }
+	},
+	pin: {
+		label: "PIN",
+		helper: "4 to 12 digits. Leave empty for no lock.",
+		selector: { text: { type: "password", autocomplete: "new-password" } }
+	},
+	background: {
+		label: "Background",
+		required: true,
+		selector: {
+			select: {
+				mode: "dropdown",
+				options: [
+					{ value: "none", label: "Black" },
+					{ value: "media", label: "Picture or folder" },
+					{ value: "url", label: "Web address" }
+				]
+			}
+		}
+	},
+	media: {
+		label: "Picture or folder",
+		helper: "A folder is shown as a slideshow.",
+		selector: { media: { accept: ["image/*", "directory"] } }
+	},
+	url: { label: "Web address of a picture", selector: { text: { type: "url" } } },
+	display_time: {
+		label: "Change picture every",
+		selector: { number: { min: 5, max: 86400, mode: "box", unit_of_measurement: "seconds" } }
+	},
+	dim: {
+		label: "Darken the background",
+		selector: { number: { min: 0, max: 90, step: 5, mode: "slider", unit_of_measurement: "%" } }
+	}
+};
+
+// Reads the settings that can be edited in the settings card from a wallpanel configuration.
+function readSettings(wallpanelConfig) {
+	const value = (key) => wallpanelConfig[key] ?? defaultConfig[key];
+	const imageUrl = normalizeImageUrl(value("image_url")) || "";
+	const isMedia = imageUrl.startsWith("media-source://");
+	const overlay = wallpanelConfig.style?.["wallpanel-screensaver-image-overlay"]?.background;
+	const dim = /^rgba\(0, 0, 0, (0(?:\.\d+)?)\)$/.exec(overlay);
+	return {
+		enabled: value("enabled"),
+		idle_time: value("idle_time"),
+		pin: String(value("pin") ?? ""),
+		background: !value("show_images") || !imageUrl ? "none" : isMedia ? "media" : "url",
+		media: isMedia
+			? {
+					media_content_id: imageUrl,
+					media_content_type: value("media_type") === "image" ? "image" : "directory",
+					metadata: { title: decodeURIComponent(imageUrl.split("/").pop()) }
+				}
+			: undefined,
+		url: isMedia ? "" : imageUrl,
+		display_time: value("display_time"),
+		dim: dim ? Math.round(dim[1] * 100) : 0
+	};
+}
+
+// Returns error messages by field. Values that were not changed are always accepted, so
+// options that the card does not know, such as an Immich URL, are kept.
+function validateSettings(settings, previous) {
+	const errors = {};
+	if (settings.pin && settings.pin !== previous.pin && !/^\d{4,12}$/.test(settings.pin)) {
+		errors.pin = "Enter 4 to 12 digits";
+	}
+	if (settings.background === "media" && !settings.media?.media_content_id?.startsWith("media-source://")) {
+		errors.media = "Choose a picture or folder";
+	}
+	if (settings.background === "url" && settings.url !== previous.url && !/^https?:\/\/\S+$/.test(settings.url || "")) {
+		errors.url = "Enter an address that starts with http:// or https://";
+	}
+	return errors;
+}
+
+// Changes only the options that are edited in the settings card.
+function applySettings(wallpanelConfig, settings, previous) {
+	for (const key of ["enabled", "idle_time", "display_time"]) {
+		if (settings[key] !== previous[key]) wallpanelConfig[key] = settings[key];
+	}
+	if (settings.pin !== previous.pin) {
+		if (settings.pin) wallpanelConfig.pin = settings.pin;
+		else delete wallpanelConfig.pin;
+	}
+	wallpanelConfig.show_images = settings.background !== "none";
+	if (settings.background === "media" && settings.media.media_content_id !== previous.media?.media_content_id) {
+		wallpanelConfig.image_url = settings.media.media_content_id;
+		wallpanelConfig.media_type = settings.media.media_content_type?.startsWith("image") ? "image" : "auto";
+	}
+	if (settings.background === "url" && settings.url !== previous.url) {
+		wallpanelConfig.image_url = settings.url;
+		wallpanelConfig.media_type = "auto";
+	}
+	if (settings.dim !== previous.dim) {
+		const overlay = "wallpanel-screensaver-image-overlay";
+		wallpanelConfig.style = { ...wallpanelConfig.style };
+		wallpanelConfig.style[overlay] = {
+			...wallpanelConfig.style[overlay],
+			background: `rgba(0, 0, 0, ${settings.dim / 100})`
+		};
+	}
+}
+
+// Dashboard card to edit the most common options of one or more dashboards.
+class WallpanelSettingsCard extends HTMLElement {
+	static getStubConfig() {
+		return { dashboards: [window.location.pathname.split("/")[1]] };
+	}
+
+	setConfig(cardConfig) {
+		if (!Array.isArray(cardConfig.dashboards) || !cardConfig.dashboards.length) {
+			throw new Error("Set 'dashboards' to a list of dashboard URL paths");
+		}
+		this.cardConfig = cardConfig;
+		this.settings = null;
+		this.render();
+		if (this.__hass) this.load();
+	}
+
+	set hass(hass) {
+		const firstUpdate = !this.__hass;
+		this.__hass = hass;
+		if (this.form) this.form.hass = hass;
+		if (firstUpdate && this.cardConfig) this.load();
+	}
+
+	getCardSize() {
+		return 8;
+	}
+
+	render() {
+		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+		const style = document.createElement("style");
+		style.textContent = settingsCardStyles;
+		const card = document.createElement("ha-card");
+		card.header = this.cardConfig.title ?? "WallPanel";
+		const content = document.createElement("div");
+		content.className = "content";
+
+		this.message = document.createElement("ha-alert");
+		this.message.hidden = true;
+		this.form = document.createElement("ha-form");
+		this.form.hidden = true;
+		this.form.computeLabel = (field) => settingsCardFields[field.name].label;
+		this.form.computeHelper = (field) => settingsCardFields[field.name].helper;
+		this.form.computeError = (error) => error;
+		this.form.addEventListener("value-changed", (event) => {
+			event.stopPropagation();
+			this.settings = { ...this.settings, ...event.detail.value };
+			this.showMessage();
+			this.updateForm();
+		});
+		const actions = document.createElement("div");
+		actions.className = "actions";
+		this.saveButton = document.createElement("ha-button");
+		this.saveButton.textContent = "Save";
+		this.saveButton.disabled = true;
+		this.saveButton.addEventListener("click", () => this.save());
+
+		actions.appendChild(this.saveButton);
+		content.append(this.message, this.form, actions);
+		card.appendChild(content);
+		this.shadowRoot.replaceChildren(style, card);
+	}
+
+	showMessage(type, text = "") {
+		this.message.hidden = !text;
+		this.message.alertType = type;
+		this.message.textContent = text;
+	}
+
+	updateForm(errors = {}) {
+		const { background } = this.settings;
+		const hidden = {
+			media: background !== "media",
+			url: background !== "url",
+			display_time: background === "none",
+			dim: background === "none"
+		};
+		this.form.hass = this.__hass;
+		this.form.schema = Object.entries(settingsCardFields)
+			.filter(([name]) => !hidden[name])
+			.map(([name, { selector, required }]) => ({ name, selector, required }));
+		this.form.data = this.settings;
+		this.form.error = errors;
+		this.form.hidden = false;
+		this.saveButton.disabled = false;
+	}
+
+	async fetchDashboard(dashboard) {
+		const dashboardConfig = await this.__hass.callWS({
+			type: "lovelace/config",
+			url_path: dashboard === "lovelace" ? null : dashboard,
+			force: true
+		});
+		// The result can be shared with the frontend, so never change it directly.
+		return JSON.parse(JSON.stringify(dashboardConfig));
+	}
+
+	// The part of a dashboard configuration that the card edits. Created if it is missing.
+	getTarget(dashboardConfig) {
+		dashboardConfig.wallpanel ??= {};
+		const { profile } = this.cardConfig;
+		if (!profile) return dashboardConfig.wallpanel;
+		dashboardConfig.wallpanel.profiles ??= {};
+		dashboardConfig.wallpanel.profiles[profile] ??= {};
+		return dashboardConfig.wallpanel.profiles[profile];
+	}
+
+	async load() {
+		if (!this.__hass.user?.is_admin) {
+			this.showMessage("info", "Only administrators can change these settings.");
+			return;
+		}
+		try {
+			const dashboardConfig = await this.fetchDashboard(this.cardConfig.dashboards[0]);
+			this.previous = readSettings(this.getTarget(dashboardConfig));
+			this.settings = { ...this.previous };
+			this.updateForm();
+		} catch (error) {
+			this.showMessage("error", `Could not load the settings: ${error.message || error.code}`);
+		}
+	}
+
+	async save() {
+		const errors = validateSettings(this.settings, this.previous);
+		this.updateForm(errors);
+		if (Object.keys(errors).length) {
+			this.showMessage("error", "Nothing was saved. Check the marked fields.");
+			return;
+		}
+		this.saveButton.disabled = true;
+		let dashboard;
+		try {
+			for (dashboard of this.cardConfig.dashboards) {
+				// Read again right before saving to keep changes made elsewhere.
+				const dashboardConfig = await this.fetchDashboard(dashboard);
+				const target = this.getTarget(dashboardConfig);
+				applySettings(target, this.settings, readSettings(target));
+				await this.__hass.callWS({
+					type: "lovelace/config/save",
+					url_path: dashboard === "lovelace" ? null : dashboard,
+					config: dashboardConfig
+				});
+			}
+			this.previous = { ...this.settings };
+			this.showMessage("success", "Saved. Open panels update by themselves.");
+		} catch (error) {
+			this.showMessage("error", `Could not save dashboard '${dashboard}': ${error.message || error.code}`);
+		}
+		this.saveButton.disabled = false;
+	}
+}
+
+if (!customElements.get("wallpanel-settings-card")) {
+	customElements.define("wallpanel-settings-card", WallpanelSettingsCard);
+	window.customCards = window.customCards || [];
+	window.customCards.push({
+		type: "wallpanel-settings-card",
+		name: "WallPanel settings",
+		description: "Edit the idle screen, PIN and background of your wall panels"
+	});
 }
 
 console.info(`%c🖼️ Wallpanel version ${version}`, "color: #34b6f9; font-weight: bold;");

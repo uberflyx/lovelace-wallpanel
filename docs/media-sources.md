@@ -74,6 +74,15 @@ For example:
 
 `media-source://synology_dsm/18C0PEN253705/19`
 
+### Single picture or video
+
+By default, `image_url` is treated as a folder. To show a single item of a media source, also set `media_type`:
+
+```yaml
+image_url: media-source://media_source/local/background.jpg
+media_type: image
+```
+
 ### Random path order
 
 For media sources containing multiple folders, `random_path` randomly selects a folder beneath `image_url` and displays the media directly inside that folder in sorted order. After the last media item in the folder has been displayed, another folder is randomly selected. Every folder is selected once before the folder order is shuffled again.

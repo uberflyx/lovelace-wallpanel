@@ -180,6 +180,27 @@ wallpanel:
       text-shadow: '-2px -2px 0 #03a9f4, 2px -2px 0 #03a9f4, -2px 2px 0 #03a9f4, 2px 2px 0 #03a9f4'
 ```
 
+## Settings card
+The most common options can also be edited with a dashboard card: the screensaver timeout, the [PIN](screensaver.md#pin-lock) and the background.
+Add the card "WallPanel settings" to a dashboard that only administrators use:
+
+```yaml
+type: custom:wallpanel-settings-card
+title: Kitchen panel
+dashboards:
+  - kitchen-panel
+  - all-rooms
+profile: user.kitchen
+```
+
+| Option | Description |
+| --- | --- |
+| `dashboards` | Required list of dashboard URL paths. The card shows the settings of the first dashboard and saves them to all of them. |
+| `profile` | [Profile](#profiles) to edit. Without it, the card edits the main configuration. |
+| `title` | Card title. |
+
+The card changes only the options it shows and keeps the rest of the configuration. Dashboards in YAML mode cannot be saved.
+
 ## URL query parameters
 It is also possible to pass configuration parameters in the query string.
 These parameters (**wp_<parameter\>**) will override the corresponding properties in the yaml configuration.

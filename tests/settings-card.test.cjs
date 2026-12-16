@@ -31,11 +31,19 @@ const { WallpanelSettingsCard, readSettings, validateSettings, applySettings } =
 	"HTMLElement",
 	"document",
 	"window",
+	"screen",
+	"devicePixelRatio",
 	`${part("const defaultConfig", "let dashboardConfig")}
 	${part("function normalizeImageUrl", "function getConfigEntityConfig")}
 	${part("const settingsCardStyles", 'if (!customElements.get("wallpanel-settings-card"))')}
 	return { WallpanelSettingsCard, readSettings, validateSettings, applySettings };`
-)(Element, { createElement: () => new Element() }, { location: { pathname: "/panel/home" } });
+)(
+	Element,
+	{ createElement: () => new Element() },
+	{ location: { pathname: "/panel/home" } },
+	{ width: 480, height: 320 },
+	1.5
+);
 
 function edit(wallpanelConfig, changes) {
 	const previous = readSettings(wallpanelConfig);
@@ -176,6 +184,12 @@ test("the settings are not loaded for other users", async () => {
 	assert.equal(card.settings, null);
 	assert.equal(card.form.hidden, true);
 	assert.match(card.message.textContent, /Only administrators/);
+});
+
+test("the picture hint shows the screen size", () => {
+	const hint = (cardConfig) => createCard({ panel: {} }, { cardConfig }).card.form.computeHelper({ name: "media" });
+	assert.match(hint({}), /This device is 720 × 480 pixels\.$/);
+	assert.match(hint({ screen_size: "800x480" }), /The panel is 800 × 480 pixels\.$/);
 });
 
 test("a card without dashboards is refused", () => {

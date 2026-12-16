@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.3";
+const version = "4.70.0-uberflyx.4";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7002,7 +7002,10 @@ class WallpanelSettingsCard extends HTMLElement {
 		this.form.hidden = true;
 		this.form.schema = [];
 		this.form.computeLabel = (field) => settingsCardFields[field.name].label;
-		this.form.computeHelper = (field) => settingsCardFields[field.name].helper;
+		this.form.computeHelper = (field) => {
+			const { helper } = settingsCardFields[field.name];
+			return field.name === "media" ? `${helper} ${this.getScreenSizeHint()}` : helper;
+		};
 		this.form.computeError = (error) => error;
 		this.form.addEventListener("value-changed", (event) => {
 			event.stopPropagation();
@@ -7021,6 +7024,15 @@ class WallpanelSettingsCard extends HTMLElement {
 		content.append(this.message, this.form, actions);
 		card.appendChild(content);
 		this.shadowRoot.replaceChildren(style, card);
+	}
+
+	// The settings are often edited on another device than the wall panel.
+	getScreenSizeHint() {
+		if (this.cardConfig.screen_size) {
+			return `The panel is ${String(this.cardConfig.screen_size).replace(/\s*x\s*/i, " × ")} pixels.`;
+		}
+		const [width, height] = [screen.width, screen.height].map((size) => Math.round(size * devicePixelRatio));
+		return `This device is ${width} × ${height} pixels.`;
 	}
 
 	showMessage(type, text = "") {

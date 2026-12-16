@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.6";
+const version = "4.70.0-uberflyx.7";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -324,6 +324,7 @@ let config = {};
 let configuredPin = "";
 let currentLocation = null;
 let idleReturn = null;
+let configOutdated = false; // True after navigating to another page until its configuration is loaded
 let activePanel = null;
 let activeTab = null;
 let wallpanelContainer = null;
@@ -2081,7 +2082,7 @@ function initWallpanel() {
 		// dashboard that has one, where the timer then starts the screensaver.
 		returnFromOtherPage() {
 			if (!idleReturn || !activePanel || activePanel === idleReturn.panel || this.screensaverRunning()) return;
-			if (config.enabled && Object.keys(dashboardConfig).length) return;
+			if (config.enabled && !configOutdated) return;
 			if (new URLSearchParams(window.location.search).get("edit") == "1") return;
 			if (Date.now() - this.idleSince < idleReturn.idleTime * 1000) return;
 			logger.debug(`Idle on another page, returning to ${idleReturn.path}`);
@@ -2090,7 +2091,7 @@ function initWallpanel() {
 
 		timer() {
 			this.returnFromOtherPage();
-			if (!config.enabled || !activePanel) {
+			if (!config.enabled || !activePanel || (configOutdated && !this.screensaverRunning())) {
 				return;
 			}
 			if (this.screensaverRunning()) {
@@ -6663,6 +6664,7 @@ function reconfigure() {
 		return;
 	}
 
+	configOutdated = false;
 	updateConfig();
 
 	if (isActive()) {
@@ -6739,6 +6741,7 @@ function locationChanged() {
 	if (panelChanged) {
 		logger.debug("Reset dashboard config");
 		dashboardConfig = {};
+		configOutdated = true;
 		waitForEnv(reconfigure);
 	} else {
 		reconfigure();

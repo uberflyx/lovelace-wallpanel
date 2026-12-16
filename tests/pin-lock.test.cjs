@@ -403,7 +403,8 @@ test("the idle screen returns and locks after another page was left open", { ski
     panelLovelace.lovelace = lovelace;
     activePanel = panel;
     dashboardConfig = {};
-    updateConfig();
+    configOutdated = true;
+    if (lovelace) reconfigure();
     wallpanel.idleSince = Date.now();
     await wait(1200);
   };
@@ -412,10 +413,12 @@ test("the idle screen returns and locks after another page was left open", { ski
   history.pushState = (state, title, path) => paths.push(path);
   check(idleReturn.path === home, "The dashboard is remembered");
   await visit("history", undefined);
+  check(config.enabled, "The configuration of the last dashboard is still set on pages that are not dashboards");
   check(paths.length === 0, "Nothing happens before the timeout");
   await wait(2000);
   check(paths[0] === home, "The timeout returns to the dashboard");
   check(!wallpanel.screensaverRunning(), "The screensaver does not start on the other page");
+  check(Date.now() - wallpanel.idleSince > 2000, "The idle time is kept for the dashboard");
   paths.length = 0;
   await visit("other", { config: { wallpanel: { enabled: true, idle_time: 0 } } });
   await wait(2500);

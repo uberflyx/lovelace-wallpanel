@@ -355,6 +355,11 @@ test("the next rain or storm is found in the hourly forecast", () => {
 	assert.equal(findWeatherEvent(hours(["sunny"], ["pouring", 0.1]), now).light, false);
 	const likely = [{ datetime: new Date(now + hour).toISOString(), condition: "rainy", precipitation_probability: 70 }];
 	assert.equal(findWeatherEvent(likely, now).light, false);
+	const chances = hours(["sunny"], ["lightning-rainy", 0.1], ["rainy", 0.3], ["sunny"]).map((entry, index) => ({
+		...entry,
+		precipitation_probability: [5, 40, 45, 90][index]
+	}));
+	assert.equal(findWeatherEvent(chances, now).probability, 45, "The probability is the highest of the event");
 	assert.equal(findWeatherEvent([{ ...likely[0], precipitation_probability: 20 }], now), null);
 	const late = [{ datetime: new Date(now + 30 * hour).toISOString(), condition: "pouring" }];
 	assert.equal(findWeatherEvent(late, now), null, "Events after more than a day are not shown");
@@ -448,6 +453,8 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		const tomorrow = [{ datetime: "2026-12-18T04:00:00Z", condition: "lightning-rainy" }];
 		subscriptions[1].callback({ forecast: tomorrow });
 		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00");
+		subscriptions[1].callback({ forecast: [{ ...tomorrow[0], precipitation_probability: 44.6 }] });
+		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00 · 45%");
 		card.isConnected = false;
 		card.disconnectedCallback();
 		await settle();

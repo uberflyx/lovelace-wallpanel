@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.12";
+const version = "4.70.0-uberflyx.13";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7122,7 +7122,8 @@ function isLightWeatherEvent(entry, precipitationUnit) {
 }
 
 // Returns the next rain, snow or storm of an hourly forecast, named after its most severe hour.
-// It is light if every hour is. The end is not set if the forecast ends before the event does.
+// It is light if every hour is, and has the highest probability of its hours if the forecast has one.
+// The end is not set if the forecast ends before the event does.
 function findWeatherEvent(forecast, now, precipitationUnit) {
 	const severity = Object.keys(weatherEvents);
 	const hour = 60 * 60 * 1000;
@@ -7134,12 +7135,16 @@ function findWeatherEvent(forecast, now, precipitationUnit) {
 		const isLight = isLightWeatherEvent(entry, precipitationUnit);
 		if (!event) {
 			if (time > now + weatherEventHorizon) break;
-			if (isEvent) event = { condition: entry.condition, light: isLight, start: time, started: time <= now };
+			if (!isEvent) continue;
+			event = { condition: entry.condition, light: isLight, start: time, started: time <= now };
 		} else if (!isEvent) {
 			return { ...event, end: time };
 		} else {
 			if (severity.indexOf(entry.condition) > severity.indexOf(event.condition)) event.condition = entry.condition;
 			event.light = event.light && isLight;
+		}
+		if (isNumber(entry.precipitation_probability)) {
+			event.probability = Math.max(event.probability || 0, entry.precipitation_probability);
 		}
 	}
 	return event;
@@ -7149,7 +7154,8 @@ function describeWeatherEvent(event, now, hass) {
 	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
 	if (event.started) return event.end ? `${name} until ${formatWeatherTime(event.end, hass)}` : null;
 	const isToday = getWeatherDay(event.start, hass) === getWeatherDay(now, hass);
-	return `${name} ${isToday ? "at" : "tomorrow at"} ${formatWeatherTime(event.start, hass)}`;
+	const probability = isNumber(event.probability) ? ` · ${Math.round(event.probability)}%` : "";
+	return `${name} ${isToday ? "at" : "tomorrow at"} ${formatWeatherTime(event.start, hass)}${probability}`;
 }
 
 // Returns what the weather card shows, or null if the weather is not available.

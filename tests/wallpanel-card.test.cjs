@@ -553,3 +553,25 @@ test("only the forecasts that the weather entity supports are requested", () => 
 		["daily"]
 	);
 });
+
+test("one card can be shown at the bottom, which replaces the shift", () => {
+	const flow = { type: "custom:power-flow-card-plus", entities: { grid: { entity: "sensor.grid" } } };
+	const config = edit({ type, info_shift: "vertical" }, { bottom_card: flow });
+	assert.deepEqual(config.bottom_card, flow);
+	assert.equal(readSettings(config).bottom_card_type, flow.type);
+	assert.deepEqual(edit(config, { bottom_card: undefined }), { type, info_shift: "vertical" });
+
+	const { editor, change } = createEditor({ type, idle_time: 60 });
+	const fields = () => editor.form.schema.map(({ name }) => name);
+	assert.ok(fields().includes("info_shift") && !fields().includes("bottom_card"));
+	change({ bottom_card_type: "tile" });
+	assert.deepEqual(editor.events.at(-1).detail.config, { type, idle_time: 60, bottom_card: { type: "tile" } });
+	assert.ok(!fields().includes("info_shift") && fields().includes("bottom_card"));
+	change({ bottom_card: flow });
+	assert.deepEqual(editor.events.at(-1).detail.config.bottom_card, flow);
+	const types = editor.form.schema.find(({ name }) => name === "bottom_card_type").selector.select.options;
+	assert.equal(types[0].value, "none");
+	assert.ok(types.some(({ value }) => value === flow.type), "The current type can always be chosen");
+	change({ bottom_card_type: "none" });
+	assert.deepEqual(editor.events.at(-1).detail.config, { type, idle_time: 60 });
+});

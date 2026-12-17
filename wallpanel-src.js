@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.22";
+const version = "4.70.0-uberflyx.23";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -128,6 +128,7 @@ const defaultConfig = {
 	style: {},
 	badges: [],
 	cards: [],
+	bottom_card: null,
 	views: [],
 	playlist: [],
 	show_cards: true,
@@ -2311,6 +2312,16 @@ function initWallpanel() {
 			this.fixedInfoBox.style.pointerEvents = "none";
 			this.fixedInfoBox.style.cssText = this.infoBox.style.cssText;
 
+			const hasBottomCard = Boolean(config.bottom_card?.type);
+			this.bottomCardContainer.removeAttribute("style");
+			this.bottomCardContainer.style.display = hasBottomCard ? "block" : "none";
+			this.bottomCardContainer.style.position = "absolute";
+			this.bottomCardContainer.style.bottom = "25px";
+			this.bottomCardContainer.style.left = "50%";
+			this.bottomCardContainer.style.transform = "translateX(-50%)";
+			this.bottomCardContainer.style.width = "min(92vw, 500px)";
+			this.bottomCardContainer.style.pointerEvents = config.content_interaction ? "auto" : "none";
+
 			this.screensaverOverlay.removeAttribute("style");
 			this.screensaverOverlay.style.position = "absolute";
 			this.screensaverOverlay.style.pointerEvents = "none";
@@ -2352,9 +2363,12 @@ function initWallpanel() {
 				this.infoBoxPosY.style.animation = "";
 			}
 
-			this.infoBox.style.animation = infoShiftPositions[config.info_shift]
-				? `infoShift-${config.info_shift} ${infoShiftOffsets.length * infoShiftInterval}s step-end infinite`
-				: "";
+			const hasBottomCard = Boolean(config.bottom_card?.type);
+			// A card at the bottom leaves no room to shift the info box
+			this.infoBox.style.animation =
+				infoShiftPositions[config.info_shift] && !hasBottomCard
+					? `infoShift-${config.info_shift} ${infoShiftOffsets.length * infoShiftInterval}s step-end infinite`
+					: "";
 
 			if (config.style) {
 				for (const elId in config.style) {
@@ -2383,6 +2397,8 @@ function initWallpanel() {
 					}
 				}
 			}
+			// The info box makes room for the card at the bottom, also if it is centred by a style
+			if (hasBottomCard) this.infoBoxPosX.style.alignItems = "flex-start";
 		}
 
 		updateShadowStyle() {
@@ -2780,7 +2796,24 @@ function initWallpanel() {
 				});
 			}
 
+			this.createBottomCard();
 			setTimeout(this.updateShadowStyle.bind(this), 500);
+		}
+
+		// Shows the card of the option bottom_card at the bottom of the screen.
+		createBottomCard() {
+			this.bottomCardContainer.textContent = "";
+			if (!config.bottom_card?.type) return;
+			const cardConfig = JSON.parse(JSON.stringify(config.bottom_card));
+			if (cardConfig.type.includes("energy")) {
+				cardConfig.collection_key = "energy_wallpanel";
+				this.energyCollectionUpdateEnabled = true;
+			}
+			const createCardElement = this._createCardElement ? this._createCardElement : this.createCardElement;
+			const cardElement = createCardElement.bind(this)(cardConfig);
+			cardElement.hass = this.hass;
+			this.__cards.push(cardElement);
+			this.bottomCardContainer.append(cardElement);
 		}
 
 		setDisplayTime() {
@@ -3253,6 +3286,10 @@ function initWallpanel() {
 			this.fixedInfoBox.appendChild(this.fixedInfoBoxContent);
 			this.fixedInfoContainer.appendChild(this.fixedInfoBox);
 			this.infoContainer.appendChild(this.fixedInfoContainer);
+
+			this.bottomCardContainer = document.createElement("div");
+			this.bottomCardContainer.id = "wallpanel-screensaver-bottom-card";
+			this.infoContainer.appendChild(this.bottomCardContainer);
 
 			this.screensaverOverlay = document.createElement("div");
 			this.screensaverOverlay.id = "wallpanel-screensaver-overlay";
@@ -7548,6 +7585,16 @@ const cardEditorFields = {
 		required: true,
 		selector: { select: { mode: "dropdown", options: skinTypeOptions } }
 	},
+	bottom_card_type: {
+		label: "Card at the bottom",
+		helper: "Shows one more card at the bottom of the idle screen. The clock and the other cards move to the top.",
+		required: true,
+		selector: { select: { mode: "dropdown", options: [] } }
+	},
+	bottom_card: {
+		label: "Settings of the card at the bottom",
+		selector: { object: {} }
+	},
 	info_shift: {
 		label: "Shift the idle screen",
 		helper: "Moves the clock and cards a little every five minutes to protect the screen.",
@@ -7578,6 +7625,43 @@ const plainCardOptions = [
 	"info_shift"
 ];
 
+const builtInBottomCards = [
+	{ value: "energy-distribution", label: "Energy distribution" },
+	{ value: "media-control", label: "Media control" },
+	{ value: "entities", label: "Entities" },
+	{ value: "glance", label: "Glance" },
+	{ value: "tile", label: "Tile" }
+];
+
+// Returns the cards that can be chosen for the bottom of the idle screen: some cards of Home
+// Assistant, the installed custom cards and the type that is currently set.
+function getBottomCardOptions(currentType) {
+	const customCards = typeof window === "undefined" ? [] : window.customCards || [];
+	const options = [
+		{ value: "none", label: "No card" },
+		...builtInBottomCards,
+		...customCards
+			.filter(({ type }) => type && type !== wallpanelCardType)
+			.map(({ type, name }) => ({ value: `custom:${type}`, label: name || type }))
+	];
+	if (!options.some(({ value }) => value === currentType)) options.push({ value: currentType, label: currentType });
+	return options;
+}
+
+// Returns the configuration that a card suggests for itself, or just its type.
+function getStubCard(type, hass) {
+	if (!type || type === "none") return undefined;
+	let stub = {};
+	try {
+		const cardClass = type.startsWith("custom:") ? customElements.get(type.slice(7)) : null;
+		const entities = Object.keys(hass?.states || {});
+		stub = cardClass?.getStubConfig?.(hass, entities, entities) || {};
+	} catch (error) {
+		logger.debug("Failed to get the default configuration of the card:", error);
+	}
+	return { ...(typeof stub.then === "function" ? {} : stub), type };
+}
+
 // Converts the configuration of a WallPanel card to the values of its editor.
 function readSettings(cardConfig) {
 	const options = { ...defaultConfig, ...defaultCardOptions, enabled: true, ...cardConfig };
@@ -7600,7 +7684,9 @@ function readSettings(cardConfig) {
 		dim: dim ? Math.round(dim[1] * 100) : 0,
 		weather: weatherCard?.entity || "",
 		weather_detailed: Boolean(weatherCard?.detailed),
-		weather_skin_type: burnDoses[Number(weatherCard?.skin_type) - 1] ? String(weatherCard.skin_type) : "0"
+		weather_skin_type: burnDoses[Number(weatherCard?.skin_type) - 1] ? String(weatherCard.skin_type) : "0",
+		bottom_card_type: options.bottom_card?.type || "none",
+		bottom_card: options.bottom_card?.type ? options.bottom_card : undefined
 	};
 	for (const key of plainCardOptions) {
 		settings[key] = options[key];
@@ -7649,6 +7735,10 @@ function applySettings(cardConfig, settings, previous) {
 	if (weather !== previous.weather || weatherOptions.some((key) => settings[key] !== previous[key])) {
 		const { weather_detailed: detailed, weather_skin_type: skinType } = settings;
 		result.cards = setWeatherCard(result.cards || [], weather, detailed, skinType);
+	}
+	if (JSON.stringify(settings.bottom_card) !== JSON.stringify(previous.bottom_card)) {
+		if (settings.bottom_card?.type) result.bottom_card = settings.bottom_card;
+		else delete result.bottom_card;
 	}
 	if (settings.dim !== previous.dim) {
 		const overlay = "wallpanel-screensaver-image-overlay";
@@ -7821,7 +7911,9 @@ class WallpanelCardEditor extends HTMLElement {
 			display_time: background === "none",
 			dim: background === "none",
 			weather_detailed: !this.settings.weather,
-			weather_skin_type: !this.settings.weather
+			weather_skin_type: !this.settings.weather,
+			bottom_card: !this.settings.bottom_card,
+			info_shift: Boolean(this.settings.bottom_card)
 		};
 		this.form.hass = this.__hass;
 		this.form.schema = Object.entries(cardEditorFields)
@@ -7829,13 +7921,27 @@ class WallpanelCardEditor extends HTMLElement {
 			.map(([name, { selector, required }]) => ({
 				name,
 				required,
-				selector: name === "users" ? { select: { ...selector.select, options: this.userOptions } } : selector
+				selector: this.getSelector(name, selector)
 			}));
 		this.form.data = this.settings;
 		this.form.error = errors;
 	}
 
+	// Some fields get their choices when the form is shown.
+	getSelector(name, selector) {
+		if (name === "users") return { select: { ...selector.select, options: this.userOptions } };
+		if (name !== "bottom_card_type") return selector;
+		return { select: { ...selector.select, options: getBottomCardOptions(this.settings.bottom_card_type) } };
+	}
+
 	changeSettings(changes) {
+		// The type and the settings of the card at the bottom are two fields for one option
+		if (changes.bottom_card_type !== this.settings.bottom_card_type) {
+			changes.bottom_card = getStubCard(changes.bottom_card_type, this.__hass);
+		} else {
+			changes.bottom_card = changes.bottom_card?.type ? changes.bottom_card : undefined;
+			changes.bottom_card_type = changes.bottom_card?.type || "none";
+		}
 		this.settings = { ...this.settings, ...changes };
 		const errors = validateSettings(this.settings, this.previous);
 		this.updateForm(errors);

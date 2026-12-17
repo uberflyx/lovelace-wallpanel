@@ -40,20 +40,39 @@ class Element {
 }
 let starts = 0;
 const wallpanel = { startFromButton: () => starts++ };
-const { WallpanelCard, WallpanelCardEditor, readSettings, validateSettings, applySettings, extractWallpanelConfig } =
-	new Function(
-		"HTMLElement",
-		"document",
-		"logger",
-		"screen",
-		"devicePixelRatio",
-		"wallpanel",
-		`${part("const defaultConfig", "let dashboardConfig")}
+const {
+	WallpanelCard,
+	WallpanelCardEditor,
+	WallpanelWeatherCard,
+	readSettings,
+	validateSettings,
+	applySettings,
+	extractWallpanelConfig,
+	findWeatherEvent,
+	getInfoShiftKeyframes
+} = new Function(
+	"HTMLElement",
+	"document",
+	"logger",
+	"screen",
+	"devicePixelRatio",
+	"wallpanel",
+	`${part("const defaultConfig", "let dashboardConfig")}
 		${part("function normalizeImageUrl", "function getConfigEntityConfig")}
 		${part("// Returns the configuration of the first WallPanel card", "function getDashboardWallpanelConfig")}
 		${part("const cardStyles", "if (!customElements.get(wallpanelCardType))")}
-		return { WallpanelCard, WallpanelCardEditor, readSettings, validateSettings, applySettings, extractWallpanelConfig };`
-	)(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
+		return {
+			WallpanelCard,
+			WallpanelCardEditor,
+			WallpanelWeatherCard,
+			readSettings,
+			validateSettings,
+			applySettings,
+			extractWallpanelConfig,
+			findWeatherEvent,
+			getInfoShiftKeyframes
+		};`
+)(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
 
 const type = "custom:wallpanel-card";
 function edit(cardConfig, changes) {
@@ -272,4 +291,173 @@ test("the editor only shows fields that have an effect", () => {
 		only_this_page: true,
 		only_visible_while_editing: false
 	});
+});
+
+test("the editor adds, changes and removes the weather card", () => {
+	const weatherType = "custom:wallpanel-weather-card";
+	const clock = { type: "clock" };
+	let config = edit({ type, cards: [clock] }, { weather: "weather.home" });
+	assert.deepEqual(config.cards, [clock, { type: weatherType, entity: "weather.home" }]);
+	assert.equal(readSettings(config).weather, "weather.home");
+	config.cards[1].uv_entity = "sensor.uv";
+	config = edit(config, { weather_detailed: true });
+	assert.deepEqual(config.cards[1], {
+		type: weatherType,
+		entity: "weather.home",
+		uv_entity: "sensor.uv",
+		detailed: true
+	});
+	assert.equal(readSettings(config).weather_detailed, true);
+	config = edit(config, { weather: "weather.other", weather_detailed: false });
+	assert.deepEqual(config.cards[1], { type: weatherType, entity: "weather.other", uv_entity: "sensor.uv" });
+	assert.deepEqual(edit(config, { weather: undefined }).cards, [clock]);
+	assert.deepEqual(edit({ type }, { weather: "weather.home" }).cards, [{ type: weatherType, entity: "weather.home" }]);
+});
+
+test("the shift of the idle screen can be chosen", () => {
+	assert.equal(readSettings({ type }).info_shift, "none");
+	assert.equal(readSettings({ type, info_shift: false }).info_shift, "none");
+	assert.deepEqual(edit({ type }, { info_shift: "vertical" }), { type, info_shift: "vertical" });
+	const [vertical, all] = getInfoShiftKeyframes().split("\n");
+	assert.match(vertical, /^@keyframes infoShift-vertical \{ 0% \{ transform: translate\(0vw, 0vh\); \} 12\.5% /);
+	assert.ok(!/translate\(-?[1-9]/.test(vertical), "The vertical shift never moves sideways");
+	assert.match(all, /^@keyframes infoShift-all .*translate\(3vw, -9vh\)/);
+});
+
+const hour = 60 * 60 * 1000;
+const now = Date.parse("2026-12-17T08:20:00Z");
+const hours = (...entries) =>
+	entries.map(([condition, precipitation], index) => ({
+		datetime: new Date(now - 20 * 60 * 1000 + index * hour).toISOString(),
+		condition,
+		precipitation
+	}));
+
+test("the next rain or storm is found in the hourly forecast", () => {
+	assert.equal(findWeatherEvent(hours(["sunny", 0], ["cloudy", 0]), now), null);
+	assert.equal(findWeatherEvent(hours(["sunny", 0], ["rainy", 0.1]), now), null, "A light shower is ignored");
+	assert.deepEqual(
+		findWeatherEvent(hours(["sunny", 0], ["rainy", 0.1], ["rainy", 0.6], ["rainy", 2], ["cloudy", 0]), now),
+		{
+			condition: "rainy",
+			start: now - 20 * 60 * 1000 + 2 * hour,
+			started: false,
+			end: now - 20 * 60 * 1000 + 4 * hour
+		}
+	);
+	const storm = findWeatherEvent(hours(["sunny"], ["rainy", 1], ["lightning-rainy", 3], ["pouring", 9]), now);
+	assert.equal(storm.condition, "lightning-rainy", "The event is named after its most severe hour");
+	assert.equal(storm.end, undefined);
+	assert.equal(findWeatherEvent(hours(["rainy", 1], ["sunny", 0]), now).started, true);
+	assert.equal(findWeatherEvent(hours(["sunny"], ["rainy", 0.01]), now, "in"), null);
+	assert.ok(findWeatherEvent(hours(["sunny"], ["rainy", 0.05]), now, "in"));
+	const likely = [{ datetime: new Date(now + hour).toISOString(), condition: "rainy", precipitation_probability: 70 }];
+	assert.ok(findWeatherEvent(likely, now));
+	assert.equal(findWeatherEvent([{ ...likely[0], precipitation_probability: 20 }], now), null);
+	const late = [{ datetime: new Date(now + 30 * hour).toISOString(), condition: "pouring" }];
+	assert.equal(findWeatherEvent(late, now), null, "Events after more than a day are not shown");
+});
+
+function createWeatherCard(cardConfig, states, forecasts = {}) {
+	const subscriptions = [];
+	const hass = {
+		states: {
+			"weather.home": {
+				state: "sunny",
+				attributes: { temperature: 23.9, humidity: 47, uv_index: 7.2, supported_features: 3 }
+			},
+			"sun.sun": { state: "above_horizon" },
+			...states
+		},
+		locale: { language: "en-GB", time_zone: "server" },
+		config: { time_zone: "UTC" },
+		formatEntityState: (state) => state.state[0].toUpperCase() + state.state.slice(1),
+		connection: {
+			subscribeMessage(callback, message) {
+				const subscription = { ...message, callback, active: true };
+				subscriptions.push(subscription);
+				if (forecasts[message.forecast_type]) callback({ forecast: forecasts[message.forecast_type] });
+				return Promise.resolve(() => (subscription.active = false));
+			}
+		}
+	};
+	const card = new WallpanelWeatherCard();
+	card.setConfig({ entity: "weather.home", ...cardConfig });
+	card.hass = hass;
+	const text = (element) =>
+		typeof element === "string"
+			? element
+			: element.attributes.icon
+				? `[${element.attributes.icon.replace("mdi:", "")}]`
+				: element.children.map(text).join(" ");
+	const rows = () => card.shadowRoot.children[1].children.map(text);
+	return { card, hass, rows, subscriptions };
+}
+
+test("the weather card shows the current weather without a forecast", () => {
+	const { card, hass, rows, subscriptions } = createWeatherCard({});
+	assert.deepEqual(rows(), ["[weather-sunny] 24° Sunny", "[water-percent] 47% [sun-wireless-outline] UV 7"]);
+	assert.equal(card.shadowRoot.children[1].children[1].children[1].style.color, "#ff9800");
+	assert.equal(subscriptions.length, 0);
+	card.hass = { ...hass, states: { ...hass.states, "sun.sun": { state: "below_horizon" } } };
+	assert.deepEqual(rows(), ["[weather-sunny] 24° Sunny", "[water-percent] 47% [weather-sunset-down]"]);
+});
+
+test("values that a weather provider does not have are left out", () => {
+	const { rows } = createWeatherCard({}, { "weather.home": { state: "cloudy", attributes: { temperature: 18 } } });
+	assert.deepEqual(rows(), ["[weather-cloudy] 18° Cloudy", ""]);
+	assert.deepEqual(createWeatherCard({}, { "weather.home": { state: "unavailable", attributes: {} } }).rows(), [
+		"The weather is not available"
+	]);
+});
+
+test("other sensors can replace the values of the weather entity", () => {
+	const { rows } = createWeatherCard(
+		{ temperature_entity: "sensor.outside", uv_entity: "sensor.uv", humidity_entity: "sensor.missing" },
+		{ "sensor.outside": { state: "30.6" }, "sensor.uv": { state: "11" } }
+	);
+	assert.deepEqual(rows(), ["[weather-sunny] 31° Sunny", "[sun-wireless-outline] UV 11"]);
+});
+
+test("the detailed weather card adds the high, the low and the next event", async () => {
+	const realNow = Date.now;
+	Date.now = () => now;
+	try {
+		const forecasts = {
+			daily: [{ datetime: "2026-12-17T10:00:00Z", temperature: 30.8, templow: 19.6 }],
+			hourly: hours(["sunny", 0], ["rainy", 0.1], ["rainy", 0.6], ["cloudy", 0])
+		};
+		const { card, rows, subscriptions } = createWeatherCard({ detailed: true }, {}, forecasts);
+		assert.deepEqual(
+			subscriptions.map(({ forecast_type: forecastType }) => forecastType),
+			["daily", "hourly"]
+		);
+		assert.deepEqual(rows(), [
+			"[weather-sunny] 24° Sunny",
+			"[arrow-up] 31° [arrow-down] 20° [water-percent] 47% [sun-wireless-outline] UV 7",
+			"[weather-rainy] Rain at 10:00"
+		]);
+		subscriptions[1].callback({ forecast: hours(["rainy", 1], ["rainy", 1], ["sunny", 0]) });
+		assert.equal(rows()[2], "[weather-rainy] Rain until 10:00");
+		subscriptions[1].callback({ forecast: hours(["sunny", 0]) });
+		assert.equal(rows().length, 2, "The event is hidden when nothing is coming");
+		const tomorrow = [{ datetime: "2026-12-18T04:00:00Z", condition: "lightning-rainy" }];
+		subscriptions[1].callback({ forecast: tomorrow });
+		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00");
+		card.isConnected = false;
+		card.disconnectedCallback();
+		await settle();
+		assert.ok(subscriptions.every(({ active }) => !active));
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+test("only the forecasts that the weather entity supports are requested", () => {
+	const state = { state: "sunny", attributes: { temperature: 20, supported_features: 1 } };
+	const { subscriptions } = createWeatherCard({ detailed: true }, { "weather.home": state });
+	assert.deepEqual(
+		subscriptions.map(({ forecast_type: forecastType }) => forecastType),
+		["daily"]
+	);
 });

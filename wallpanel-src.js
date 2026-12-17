@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.10";
+const version = "4.70.0-uberflyx.11";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -106,6 +106,7 @@ const defaultConfig = {
 	info_move_pattern: "random",
 	info_move_interval: 0,
 	info_move_fade_duration: 2.0,
+	info_shift: "none",
 	image_animation_ken_burns: false,
 	image_animation_ken_burns_zoom: 1.3,
 	image_animation_ken_burns_delay: 0,
@@ -203,6 +204,32 @@ const screensaverButtonStyles = `
 `;
 
 const wallpanelCardType = "wallpanel-card";
+// Positions of the info box for the option info_shift as [vw, vh]. Each is used for five minutes.
+const infoShiftOffsets = [
+	[0, 0],
+	[3, -9],
+	[-3, 6],
+	[2, -14],
+	[-2, 11],
+	[3, -4],
+	[-3, -11],
+	[0, 9]
+];
+const infoShiftInterval = 300;
+const infoShiftPositions = {
+	vertical: infoShiftOffsets.map(([, y]) => [0, y]),
+	all: infoShiftOffsets
+};
+function getInfoShiftKeyframes() {
+	return Object.entries(infoShiftPositions)
+		.map(([name, positions]) => {
+			const steps = positions.map(
+				([x, y], index) => `${(index * 100) / positions.length}% { transform: translate(${x}vw, ${y}vh); }`
+			);
+			return `@keyframes infoShift-${name} { ${steps.join(" ")} }`;
+		})
+		.join("\n");
+}
 const pinLockStorageKey = "wallpanel-pin-lock";
 const pinAttemptsBeforeDelay = 5;
 const pinRetryDelay = 30000;
@@ -2325,6 +2352,10 @@ function initWallpanel() {
 				this.infoBoxPosY.style.animation = "";
 			}
 
+			this.infoBox.style.animation = infoShiftPositions[config.info_shift]
+				? `infoShift-${config.info_shift} ${infoShiftOffsets.length * infoShiftInterval}s step-end infinite`
+				: "";
+
 			if (config.style) {
 				for (const elId in config.style) {
 					if (
@@ -2406,6 +2437,7 @@ function initWallpanel() {
 						transform: translate3d(0, ${maxY}px, 0);
 					}
 				}
+				${getInfoShiftKeyframes()}
 				@keyframes horizontalProgress {
 					0% {
 						width: 0%;
@@ -6956,6 +6988,364 @@ const cardStyles = `
 		transform: scale(0.97);
 	}
 `;
+const weatherCardType = "wallpanel-weather-card";
+const weatherIcons = {
+	"clear-night": "mdi:weather-night",
+	cloudy: "mdi:weather-cloudy",
+	exceptional: "mdi:alert-circle-outline",
+	fog: "mdi:weather-fog",
+	hail: "mdi:weather-hail",
+	lightning: "mdi:weather-lightning",
+	"lightning-rainy": "mdi:weather-lightning-rainy",
+	partlycloudy: "mdi:weather-partly-cloudy",
+	pouring: "mdi:weather-pouring",
+	rainy: "mdi:weather-rainy",
+	snowy: "mdi:weather-snowy",
+	"snowy-rainy": "mdi:weather-snowy-rainy",
+	sunny: "mdi:weather-sunny",
+	windy: "mdi:weather-windy",
+	"windy-variant": "mdi:weather-windy-variant"
+};
+// Conditions that are announced by the weather card, from the least to the most severe.
+const weatherEvents = {
+	rainy: "Rain",
+	"snowy-rainy": "Sleet",
+	snowy: "Snow",
+	pouring: "Heavy rain",
+	lightning: "Thunderstorm",
+	"lightning-rainy": "Thunderstorm",
+	hail: "Hail",
+	exceptional: "Severe weather"
+};
+const lightWeatherEvents = ["rainy", "snowy-rainy", "snowy"];
+const weatherEventHorizon = 24 * 60 * 60 * 1000;
+const weatherForecastFeatures = { daily: 1, hourly: 2 };
+const uvColors = [
+	[3, "#66bb6a"],
+	[6, "#fdd835"],
+	[8, "#ff9800"],
+	[11, "#ef5350"],
+	[Infinity, "#ba68c8"]
+];
+const weatherCardStyles = `
+	:host {
+		display: block;
+		font-size: 16px;
+	}
+	ha-card {
+		padding: 0.75em 1em;
+		text-align: center;
+		color: var(--primary-text-color);
+	}
+	.now,
+	.facts,
+	.fact,
+	.event {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.now ha-icon {
+		--mdc-icon-size: 2.5em;
+		margin-right: 0.6em;
+	}
+	.temperature {
+		font-size: 3em;
+		font-weight: 300;
+		line-height: 1;
+	}
+	.condition {
+		margin-left: 0.7em;
+		font-size: 1.25em;
+		color: var(--secondary-text-color);
+	}
+	.facts {
+		flex-wrap: wrap;
+		margin-top: 0.75em;
+		color: var(--secondary-text-color);
+	}
+	.fact {
+		margin: 0 0.6em;
+		white-space: nowrap;
+	}
+	.fact ha-icon,
+	.event ha-icon {
+		--mdc-icon-size: 1.2em;
+		margin-right: 0.3em;
+	}
+	.event {
+		margin-top: 0.75em;
+		font-size: 1.1em;
+	}
+	.unavailable {
+		color: var(--secondary-text-color);
+	}
+`;
+
+function isNumber(value) {
+	return typeof value === "number" && !isNaN(value);
+}
+
+// A weather entity reports the value as an attribute, a sensor as its state.
+function getWeatherValue(hass, entityId, weatherState, attribute) {
+	if (!entityId) return weatherState.attributes[attribute];
+	const state = hass.states[entityId]?.state;
+	return state === undefined || state === "" || isNaN(state) ? undefined : Number(state);
+}
+
+function getWeatherTimeOptions(hass) {
+	return hass.locale?.time_zone === "server" && hass.config?.time_zone ? { timeZone: hass.config.time_zone } : {};
+}
+
+function formatWeatherTime(time, hass) {
+	const options = { hour: "2-digit", minute: "2-digit", ...getWeatherTimeOptions(hass) };
+	const timeFormat = hass.locale?.time_format;
+	if (timeFormat === "12" || timeFormat === "24") options.hourCycle = timeFormat === "12" ? "h12" : "h23";
+	return new Date(time).toLocaleTimeString(hass.locale?.language, options);
+}
+
+function getWeatherDay(time, hass) {
+	return new Date(time).toLocaleDateString("en-CA", getWeatherTimeOptions(hass));
+}
+
+// Light rain or snow is not worth an announcement. Without an amount the probability decides.
+function isWeatherEvent(entry, precipitationUnit) {
+	if (!weatherEvents[entry.condition]) return false;
+	if (!lightWeatherEvents.includes(entry.condition)) return true;
+	if (isNumber(entry.precipitation)) return entry.precipitation >= (precipitationUnit === "in" ? 0.02 : 0.5);
+	if (isNumber(entry.precipitation_probability)) return entry.precipitation_probability >= 50;
+	return true;
+}
+
+// Returns the next rain, snow or storm of an hourly forecast, named after its most severe hour.
+// The end is not set if the forecast ends before the event does.
+function findWeatherEvent(forecast, now, precipitationUnit) {
+	const severity = Object.keys(weatherEvents);
+	const hour = 60 * 60 * 1000;
+	let event = null;
+	for (const entry of forecast || []) {
+		const time = Date.parse(entry.datetime);
+		if (isNaN(time) || time + hour <= now) continue;
+		const isEvent = isWeatherEvent(entry, precipitationUnit);
+		if (!event) {
+			if (time > now + weatherEventHorizon) break;
+			if (isEvent) event = { condition: entry.condition, start: time, started: time <= now };
+		} else if (!isEvent) {
+			return { ...event, end: time };
+		} else if (severity.indexOf(entry.condition) > severity.indexOf(event.condition)) {
+			event.condition = entry.condition;
+		}
+	}
+	return event;
+}
+
+function describeWeatherEvent(event, now, hass) {
+	const name = weatherEvents[event.condition];
+	if (event.started) return event.end ? `${name} until ${formatWeatherTime(event.end, hass)}` : null;
+	const isToday = getWeatherDay(event.start, hass) === getWeatherDay(now, hass);
+	return `${name} ${isToday ? "at" : "tomorrow at"} ${formatWeatherTime(event.start, hass)}`;
+}
+
+// Returns what the weather card shows, or null if the weather is not available.
+function getWeatherView(hass, cardConfig, forecasts, now) {
+	const weatherState = hass.states[cardConfig.entity];
+	if (!weatherState || ["unavailable", "unknown"].includes(weatherState.state)) return null;
+	const isNight = hass.states["sun.sun"]?.state === "below_horizon";
+	const getValue = (option, attribute) => getWeatherValue(hass, cardConfig[option], weatherState, attribute);
+	const formatTemperature = (value) => `${Math.round(value)}°`;
+	const temperature = getValue("temperature_entity", "temperature");
+	const humidity = getValue("humidity_entity", "humidity");
+	const uvIndex = getValue("uv_entity", "uv_index");
+	const condition = weatherState.state;
+	const view = {
+		icon: isNight && condition === "partlycloudy" ? "mdi:weather-night-partly-cloudy" : weatherIcons[condition],
+		temperature: isNumber(temperature) ? formatTemperature(temperature) : "",
+		condition: hass.formatEntityState ? hass.formatEntityState(weatherState) : condition,
+		facts: [],
+		event: null
+	};
+	if (cardConfig.detailed) {
+		const day = getWeatherDay(now, hass);
+		const today = (forecasts.daily || []).find((entry) => getWeatherDay(entry.datetime, hass) === day);
+		if (isNumber(today?.temperature)) {
+			view.facts.push({ icon: "mdi:arrow-up", text: formatTemperature(today.temperature) });
+		}
+		if (isNumber(today?.templow)) view.facts.push({ icon: "mdi:arrow-down", text: formatTemperature(today.templow) });
+		const event = findWeatherEvent(forecasts.hourly, now, weatherState.attributes.precipitation_unit);
+		const text = event && describeWeatherEvent(event, now, hass);
+		if (text) view.event = { icon: weatherIcons[event.condition], text };
+	}
+	if (isNumber(humidity)) view.facts.push({ icon: "mdi:water-percent", text: `${Math.round(humidity)}%` });
+	if (isNumber(uvIndex)) {
+		const uv = Math.round(uvIndex);
+		view.facts.push(
+			isNight
+				? { icon: "mdi:weather-sunset-down", text: "" }
+				: { icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color: uvColors.find(([limit]) => uv < limit)[1] }
+		);
+	}
+	return view;
+}
+
+function createWeatherElement(className, icon, text) {
+	const element = document.createElement("div");
+	element.className = className;
+	if (icon) {
+		const iconElement = document.createElement("ha-icon");
+		iconElement.setAttribute("icon", icon);
+		element.append(iconElement);
+	}
+	if (text) element.append(text);
+	return element;
+}
+
+// Shows the current weather of any weather entity. With the option "detailed" it adds the
+// high and low of the day and the time of the next rain, snow or storm.
+class WallpanelWeatherCard extends HTMLElement {
+	static getStubConfig(hass) {
+		return { entity: Object.keys(hass.states).find((entityId) => entityId.startsWith("weather.")) || "" };
+	}
+
+	static getConfigForm() {
+		const labels = {
+			detailed: "Show the high, the low and the next rain or storm",
+			sensors: "Use other sensors",
+			temperature_entity: "Temperature",
+			humidity_entity: "Humidity",
+			uv_entity: "UV index"
+		};
+		const sensor = (name, deviceClass) => ({
+			name,
+			selector: { entity: { domain: "sensor", ...(deviceClass ? { device_class: deviceClass } : {}) } }
+		});
+		return {
+			schema: [
+				{ name: "entity", required: true, selector: { entity: { domain: "weather" } } },
+				{ name: "detailed", selector: { boolean: {} } },
+				{
+					name: "sensors",
+					type: "expandable",
+					flatten: true,
+					schema: [
+						sensor("temperature_entity", "temperature"),
+						sensor("humidity_entity", "humidity"),
+						sensor("uv_entity")
+					]
+				}
+			],
+			computeLabel: (field) => labels[field.name]
+		};
+	}
+
+	constructor() {
+		super();
+		this.forecasts = {};
+		this.subscriptions = [];
+	}
+
+	setConfig(cardConfig) {
+		if (!cardConfig.entity) throw new Error("Choose a weather entity");
+		this.cardConfig = cardConfig;
+		this.updateSubscriptions();
+		this.render();
+	}
+
+	set hass(hass) {
+		this._hass = hass;
+		this.updateSubscriptions();
+		this.render();
+	}
+
+	connectedCallback() {
+		this.updateSubscriptions();
+	}
+
+	disconnectedCallback() {
+		this.updateSubscriptions();
+	}
+
+	// Forecasts are only needed for the detailed card, and only while it is part of the page.
+	updateSubscriptions() {
+		const { entity, detailed } = this.cardConfig || {};
+		const features = this._hass?.states[entity]?.attributes.supported_features;
+		const wanted = this.isConnected && detailed && features !== undefined ? `${entity} ${features}` : "";
+		if (wanted === this.subscribed) return;
+		this.subscribed = wanted;
+		for (const subscription of this.subscriptions) {
+			subscription.then((unsubscribe) => unsubscribe()).catch((error) => logger.debug(error));
+		}
+		this.subscriptions = [];
+		this.forecasts = {};
+		if (!wanted) return;
+		for (const [type, feature] of Object.entries(weatherForecastFeatures)) {
+			if (!(features & feature)) continue;
+			const subscription = this._hass.connection.subscribeMessage(
+				(message) => {
+					if (this.subscribed !== wanted) return;
+					this.forecasts[type] = message.forecast || [];
+					this.render();
+				},
+				{ type: "weather/subscribe_forecast", forecast_type: type, entity_id: entity }
+			);
+			subscription.catch((error) => logger.debug(`Failed to load the ${type} forecast:`, error));
+			this.subscriptions.push(subscription);
+		}
+	}
+
+	render() {
+		if (!this.cardConfig || !this._hass) return;
+		const view = getWeatherView(this._hass, this.cardConfig, this.forecasts, Date.now());
+		const rendered = JSON.stringify(view);
+		if (rendered === this.rendered) return;
+		this.rendered = rendered;
+		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+		const style = document.createElement("style");
+		style.textContent = weatherCardStyles;
+		const card = document.createElement("ha-card");
+		if (!view) {
+			card.append(createWeatherElement("unavailable", "", "The weather is not available"));
+		} else {
+			const now = createWeatherElement("now", view.icon);
+			now.append(
+				createWeatherElement("temperature", "", view.temperature),
+				createWeatherElement("condition", "", view.condition)
+			);
+			const facts = createWeatherElement("facts");
+			for (const { icon, text, color } of view.facts) {
+				const fact = createWeatherElement("fact", icon, text);
+				if (color) fact.style.color = color;
+				facts.append(fact);
+			}
+			card.append(now, facts);
+			if (view.event) card.append(createWeatherElement("event", view.event.icon, view.event.text));
+		}
+		// replaceChildren() is not available before Chrome 86
+		this.shadowRoot.textContent = "";
+		this.shadowRoot.append(style, card);
+	}
+
+	getCardSize() {
+		return this.cardConfig?.detailed ? 3 : 2;
+	}
+
+	getGridOptions() {
+		return { columns: 12, rows: this.cardConfig?.detailed ? 3 : 2, min_columns: 6 };
+	}
+}
+
+// Returns the cards with the weather card changed, added at the end or removed.
+function setWeatherCard(cards, entity, detailed) {
+	const isWeatherCard = (card) => card?.type === `custom:${weatherCardType}`;
+	const change = (card) => {
+		const changed = { ...card, entity, detailed: true };
+		if (!detailed) delete changed.detailed;
+		return changed;
+	};
+	if (!entity) return cards.filter((card) => !isWeatherCard(card));
+	if (!cards.some(isWeatherCard)) return [...cards, change({ type: `custom:${weatherCardType}` })];
+	return cards.map((card) => (isWeatherCard(card) ? change(card) : card));
+}
+
 // Options of the WallPanel card that are not options of the dashboard configuration.
 const defaultCardOptions = {
 	only_visible_while_editing: true,
@@ -7028,6 +7418,31 @@ const cardEditorFields = {
 	dim: {
 		label: "Darken the background",
 		selector: { number: { min: 0, max: 90, step: 5, mode: "slider", unit_of_measurement: "%" } }
+	},
+	weather: {
+		label: "Weather",
+		helper: "Shown below the other cards of the idle screen. Leave empty for no weather.",
+		selector: { entity: { domain: "weather" } }
+	},
+	weather_detailed: {
+		label: "Detailed weather",
+		helper: "Adds the high and low of the day and the time of the next rain or storm.",
+		selector: { boolean: {} }
+	},
+	info_shift: {
+		label: "Shift the idle screen",
+		helper: "Moves the clock and cards a little every five minutes to protect the screen.",
+		required: true,
+		selector: {
+			select: {
+				mode: "dropdown",
+				options: [
+					{ value: "none", label: "Off" },
+					{ value: "vertical", label: "Up and down" },
+					{ value: "all", label: "In all directions" }
+				]
+			}
+		}
 	}
 };
 const plainCardOptions = [
@@ -7040,7 +7455,8 @@ const plainCardOptions = [
 	"only_visible_while_editing",
 	"name",
 	"icon",
-	"display_time"
+	"display_time",
+	"info_shift"
 ];
 
 // Converts the configuration of a WallPanel card to the values of its editor.
@@ -7050,6 +7466,7 @@ function readSettings(cardConfig) {
 	const isMedia = imageUrl.startsWith("media-source://");
 	const overlay = options.style["wallpanel-screensaver-image-overlay"]?.background;
 	const dim = /^rgba\(0, 0, 0, (0(?:\.\d+)?)\)$/.exec(overlay);
+	const weatherCard = (options.cards || []).find((card) => card?.type === `custom:${weatherCardType}`);
 	const settings = {
 		pin: String(options.pin ?? ""),
 		background: !options.show_images || !imageUrl ? "none" : isMedia ? "media" : "url",
@@ -7061,11 +7478,14 @@ function readSettings(cardConfig) {
 				}
 			: undefined,
 		url: isMedia ? "" : imageUrl,
-		dim: dim ? Math.round(dim[1] * 100) : 0
+		dim: dim ? Math.round(dim[1] * 100) : 0,
+		weather: weatherCard?.entity || "",
+		weather_detailed: Boolean(weatherCard?.detailed)
 	};
 	for (const key of plainCardOptions) {
 		settings[key] = options[key];
 	}
+	if (!infoShiftPositions[settings.info_shift]) settings.info_shift = "none";
 	return settings;
 }
 
@@ -7103,6 +7523,10 @@ function applySettings(cardConfig, settings, previous) {
 	if (settings.background !== "none" && imageUrl !== (isMedia ? previous.media?.media_content_id : previous.url)) {
 		result.image_url = imageUrl;
 		result.media_type = isMedia && settings.media.media_content_type?.startsWith("image") ? "image" : "auto";
+	}
+	const weather = settings.weather || "";
+	if (weather !== previous.weather || Boolean(settings.weather_detailed) !== previous.weather_detailed) {
+		result.cards = setWeatherCard(result.cards || [], weather, settings.weather_detailed);
 	}
 	if (settings.dim !== previous.dim) {
 		const overlay = "wallpanel-screensaver-image-overlay";
@@ -7273,7 +7697,8 @@ class WallpanelCardEditor extends HTMLElement {
 			media: background !== "media",
 			url: background !== "url",
 			display_time: background === "none",
-			dim: background === "none"
+			dim: background === "none",
+			weather_detailed: !this.settings.weather
 		};
 		this.form.hass = this.__hass;
 		this.form.schema = Object.entries(cardEditorFields)
@@ -7309,6 +7734,15 @@ if (!customElements.get(wallpanelCardType)) {
 		name: "WallPanel",
 		description: "Idle screen with an optional PIN for wall panels",
 		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/"
+	});
+}
+if (!customElements.get(weatherCardType)) {
+	customElements.define(weatherCardType, WallpanelWeatherCard);
+	window.customCards.push({
+		type: weatherCardType,
+		name: "WallPanel Weather",
+		description: "Current weather with an optional high, low and next rain or storm",
+		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
 	});
 }
 

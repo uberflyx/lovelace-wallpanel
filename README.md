@@ -20,6 +20,7 @@ WallPanel is a configurable extension that features:
 - Motion detection
 - PIN lock
 - Card editor for the most common options
+- Weather card with the high, the low and the next rain or storm
 
 You can use images and videos from the following sources:
 

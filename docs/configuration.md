@@ -103,6 +103,7 @@ You can set the following configuration parameters for every individual Home Ass
 | info_move_pattern                | Movement pattern of the info box at a specified interval (possible values are: random / corners).      | random     |
 | info_move_interval               | Interval of movement of the info box in seconds (0 = no movement).                                     | 0          |
 | info_move_fade_duration          | Duration of the fade-in and fade-out animation of the info box in case of movement (0 = no animation). | 2.0        |
+| info_shift                       | Shift the info box a little every five minutes to protect the screen (possible values are: none / vertical / all). See [Info Box](info-box.md#shifting-against-screen-burn-in). | none       |
 | theme                            | Specifies the Home Assistant theme to apply to the info box. Defaults to the theme defined in the user profile. |            |
 | style                            | Additional CSS styles for WallPanel elements.                                                          | {}         |
 | badges                           | Badges to display in info box. Set to [] to show no badges at all. See [Badges](info-box.md#badges) for details.  | []         |
@@ -187,7 +188,7 @@ wallpanel:
 The most common options can also be edited in the Home Assistant interface:
 
 1. Edit the dashboard and add the card "WallPanel".
-2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock) and the background in the card editor.
+2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock), the background and the [weather](info-box.md#weather-card) in the card editor.
 
 The options of the card apply to the whole dashboard, so one card per dashboard is enough. They override the options in the `wallpanel` section of the dashboard configuration.
 

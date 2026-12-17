@@ -74,6 +74,44 @@ The cards and badges are positionend by a [Grid_Layout](https://developer.mozill
 ![Grid layout](grid-layout.png)
 
 
+### Weather card
+WallPanel includes a compact weather card that fits below a clock.
+It works with every weather entity of Home Assistant and shows the condition, the temperature, the humidity and the UV index.
+Values that the weather provider does not have are left out.
+
+```yaml
+cards:
+  - type: clock
+    clock_size: large
+    no_background: true
+  - type: custom:wallpanel-weather-card
+    entity: weather.home
+    detailed: true
+```
+
+| Option | Description | Default |
+| --- | --- | --- |
+| `entity` | The weather entity. | |
+| `detailed` | Also show the high and low of the day and the time of the next rain, snow or storm. | `false` |
+| `temperature_entity` | A sensor to use for the temperature instead of the weather entity. | |
+| `humidity_entity` | A sensor to use for the humidity instead of the weather entity. | |
+| `uv_entity` | A sensor to use for the UV index instead of the weather entity. | |
+
+The detailed card needs a weather entity with a daily forecast for the high and low, and with an hourly forecast for the next event.
+An event is shown up to 24 hours ahead, for example "Rain at 14:00" or "Thunderstorm until 17:00". Light showers of less than 0.5 mm per hour are not shown.
+At night the UV index is replaced by a sunset icon.
+
+The size of the card follows its font size:
+
+```yaml
+  - type: custom:wallpanel-weather-card
+    entity: weather.home
+    wp_style:
+      font-size: 20px
+```
+
+The card can also be used on any dashboard, and the [WallPanel card](configuration.md#wallpanel-card) can add it for you.
+
 ## Views
 You can also display entire Dashboard Views in the info box.
 The [Views or Subviews](https://www.home-assistant.io/dashboards/views/) you want to use can be referenced by their `path` or `title`.
@@ -176,4 +214,16 @@ In addition, it is possible to move the info box to a random position on the scr
 info_move_pattern: random
 info_move_interval: 10
 info_move_fade_duration: 2.0
+```
+
+### Shifting against screen burn-in
+**info_shift** moves the info box a little every five minutes, without an animation.
+Nothing stays in exactly the same place for long, while the layout looks the same.
+
+- `none`: The info box is not shifted.
+- `vertical`: The info box is shifted up and down.
+- `all`: The info box is shifted up, down and a little sideways.
+
+```yaml
+info_shift: vertical
 ```

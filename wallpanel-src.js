@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.14";
+const version = "4.70.0-uberflyx.15";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7059,6 +7059,8 @@ const weatherCardStyles = `
 	}
 	.condition {
 		margin-left: 0.7em;
+		/* Lower case letters look too low next to the digits when the line is centred */
+		padding-bottom: 0.2em;
 		font-size: 1.25em;
 		color: var(--secondary-text-color);
 	}

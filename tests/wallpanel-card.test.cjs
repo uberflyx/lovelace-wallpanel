@@ -443,10 +443,10 @@ test("the time to burn follows the UV index and the skin type", () => {
 	const withUv = (uv) => ({ "weather.home": { state: "sunny", attributes: { temperature: 20, uv_index: uv } } });
 	const uvRow = (skinType, uv, states = {}) =>
 		createWeatherCard({ skin_type: skinType }, { ...withUv(uv), ...states }).rows()[1];
-	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 [fire] 15 min");
-	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 [fire] 12 min");
-	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 [fire] 60 min");
-	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 [fire] 40 min");
+	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 15 min");
+	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 12 min");
+	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 60 min");
+	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 \u00b7 [fire] 40 min");
 	assert.equal(uvRow("2", 1), "[sun-wireless-outline] UV 1", "Times of more than two hours are not shown");
 	assert.equal(uvRow("2", 0), "[sun-wireless-outline] UV 0");
 	assert.equal(uvRow("0", 11), "[sun-wireless-outline] UV 11");

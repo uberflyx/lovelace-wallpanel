@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.18";
+const version = "4.70.0-uberflyx.19";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7094,6 +7094,9 @@ const weatherCardStyles = `
 		--mdc-icon-size: 1.2em;
 		margin-right: 0.3em;
 	}
+	.fact ha-icon:not(:first-child) {
+		margin-left: 0.3em;
+	}
 	.event {
 		margin-top: 0.75em;
 		font-size: 1.1em;
@@ -7224,25 +7227,29 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 		if (isNight) {
 			view.facts.push({ icon: "mdi:weather-sunset-down", text: "" });
 		} else {
-			view.facts.push({ icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color });
+			const fact = { icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color };
 			if (burnMinutes !== null && burnMinutes <= maxBurnMinutes) {
 				// Longer times are rounded to five minutes, as they are only an estimate
 				const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
-				view.facts.push({ icon: "mdi:fire", text: `${burnTime} min`, color });
+				fact.text += " ·";
+				fact.extra = { icon: "mdi:fire", text: `${burnTime} min` };
 			}
+			view.facts.push(fact);
 		}
 	}
 	return view;
 }
 
+function createWeatherIcon(icon) {
+	const element = document.createElement("ha-icon");
+	element.setAttribute("icon", icon);
+	return element;
+}
+
 function createWeatherElement(className, icon, text) {
 	const element = document.createElement("div");
 	element.className = className;
-	if (icon) {
-		const iconElement = document.createElement("ha-icon");
-		iconElement.setAttribute("icon", icon);
-		element.append(iconElement);
-	}
+	if (icon) element.append(createWeatherIcon(icon));
 	if (text) element.append(text);
 	return element;
 }
@@ -7361,9 +7368,10 @@ class WallpanelWeatherCard extends HTMLElement {
 				createWeatherElement("condition", "", view.condition)
 			);
 			const facts = createWeatherElement("facts");
-			for (const { icon, text, color } of view.facts) {
+			for (const { icon, text, color, extra } of view.facts) {
 				const fact = createWeatherElement("fact", icon, text);
 				if (color) fact.style.color = color;
+				if (extra) fact.append(createWeatherIcon(extra.icon), extra.text);
 				facts.append(fact);
 			}
 			card.append(now, facts);

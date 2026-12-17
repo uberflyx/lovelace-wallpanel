@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.16";
+const version = "4.70.0-uberflyx.17";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7081,11 +7081,12 @@ const weatherCardStyles = `
 	}
 	.facts {
 		flex-wrap: wrap;
-		margin-top: 0.75em;
+		margin-top: 0.4em;
 		color: var(--secondary-text-color);
 	}
 	.fact {
-		margin: 0 0.6em;
+		/* The top margin separates the lines when the facts do not fit on one */
+		margin: 0.35em 0.6em 0;
 		white-space: nowrap;
 	}
 	.fact ha-icon,

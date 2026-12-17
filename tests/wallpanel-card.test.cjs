@@ -319,7 +319,10 @@ test("the editor sets the skin type of the weather card", () => {
 	let config = edit({ type }, { weather: "weather.home", weather_skin_type: "2" });
 	assert.deepEqual(config.cards, [{ type: weatherType, entity: "weather.home", skin_type: "2" }]);
 	assert.equal(readSettings(config).weather_skin_type, "2");
-	assert.equal(readSettings({ type, cards: [{ type: weatherType, entity: "weather.home", skin_type: 3 }] }).weather_skin_type, "3");
+	assert.equal(
+		readSettings({ type, cards: [{ type: weatherType, entity: "weather.home", skin_type: 3 }] }).weather_skin_type,
+		"3"
+	);
 	config = edit(config, { weather_detailed: true });
 	assert.deepEqual(config.cards[0], { type: weatherType, entity: "weather.home", detailed: true, skin_type: "2" });
 	config = edit(config, { weather_skin_type: "0" });
@@ -493,6 +496,50 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		card.disconnectedCallback();
 		await settle();
 		assert.ok(subscriptions.every(({ active }) => !active));
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+test("a nowcast gives the time of the next rain to the minute", () => {
+	const realNow = Date.now;
+	Date.now = () => now;
+	try {
+		const minute = 60 * 1000;
+		const segment = (from, to, type, probability, intensity = "moderate") => ({
+			start_time: new Date(now + from * minute).toISOString(),
+			end_time: new Date(now + to * minute).toISOString(),
+			precipitation_type: type,
+			precipitation_probability: probability,
+			intensity
+		});
+		const nowcast = (segments) => ({ "sensor.nowcast": { state: "ok", attributes: { segments } } });
+		const forecasts = { hourly: hours(["sunny", 0], ["rainy", 2], ["sunny", 0], ["sunny", 0], ["pouring", 9]) };
+		const event = (segments) =>
+			createWeatherCard({ detailed: true, nowcast_entity: "sensor.nowcast" }, nowcast(segments), forecasts).rows()[2];
+		const dry = segment(0, 14, "none", 0);
+		assert.equal(
+			event([dry, segment(14, 30, "rain", 80), segment(30, 46, "rain", 60, "heavy"), segment(46, 180, "none", 5)]),
+			"[weather-pouring] Heavy rain at 08:34 \u2192 09:06 \u00b7 80%"
+		);
+		assert.equal(
+			event([dry, segment(14, 30, "rain", 80, "light"), segment(30, 180, "none", 0)]),
+			"[weather-rainy] Light rain at 08:34 \u2192 08:50 \u00b7 80%"
+		);
+		assert.equal(
+			event([segment(-10, 20, "rain", 90), segment(20, 180, "none", 0)]),
+			"[weather-rainy] Rain until 08:40"
+		);
+		assert.equal(
+			event([dry, segment(14, 30, "rain", 10), segment(30, 180, "none", 0)]),
+			"[weather-pouring] Heavy rain at 12:00",
+			"Unlikely rain is ignored, and the hourly forecast is used after the nowcast"
+		);
+		assert.equal(
+			event([segment(-200, -100, "rain", 90)]),
+			"[weather-rainy] Rain at 09:00 \u2192 10:00",
+			"An outdated nowcast is not used"
+		);
 	} finally {
 		Date.now = realNow;
 	}

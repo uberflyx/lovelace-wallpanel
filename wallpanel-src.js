@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.19";
+const version = "4.70.0-uberflyx.20";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7023,6 +7023,8 @@ const weatherEventHorizon = 24 * 60 * 60 * 1000;
 // The end of an event is only shown with its start if the event is not longer than this.
 const weatherEventMaxSpan = 6 * 60 * 60 * 1000;
 const weatherForecastFeatures = { daily: 1, hourly: 2 };
+// Precipitation of a nowcast is ignored below this probability in percent.
+const nowcastMinProbability = 30;
 // Erythemal UV dose in J/m² after which unprotected skin of the Fitzpatrick types I to VI burns.
 const burnDoses = [200, 250, 350, 450, 600, 1000];
 // A UV index of 1 is an erythemal irradiance of 0.025 W/m².
@@ -7098,8 +7100,14 @@ const weatherCardStyles = `
 		margin-left: 0.3em;
 	}
 	.event {
-		margin-top: 0.75em;
-		font-size: 1.1em;
+		/* A pill that is only as wide as its text */
+		width: fit-content;
+		max-width: 100%;
+		box-sizing: border-box;
+		margin: 0.9em auto 0;
+		padding: 0.4em 1em;
+		border-radius: 1.5em;
+		background: rgba(128, 128, 128, 0.2);
 	}
 	.unavailable {
 		color: var(--secondary-text-color);
@@ -7179,6 +7187,39 @@ function findWeatherEvent(forecast, now, precipitationUnit) {
 	return event;
 }
 
+// Returns the segments of a precipitation nowcast and the time up to which they reach, or null
+// if there is none or it is outdated. The segments are an attribute of a sensor, in the format of
+// the action google_weather.get_minute_forecast.
+function getNowcast(hass, entityId, now) {
+	const segments = (entityId && hass.states[entityId]?.attributes.segments) || [];
+	const times = Array.isArray(segments) ? segments.map((segment) => Date.parse(segment.end_time)) : [];
+	const end = Math.max(...times.filter((time) => !isNaN(time)));
+	return end > now ? { segments, end } : null;
+}
+
+// Returns the next precipitation of a nowcast in the same form as findWeatherEvent.
+function findNowcastEvent(segments, now) {
+	const conditions = { rain: "rainy", snow: "snowy", hail: "hail" };
+	const severity = Object.keys(weatherEvents);
+	let event = null;
+	for (const segment of segments) {
+		const [start, end] = [Date.parse(segment.start_time), Date.parse(segment.end_time)];
+		if (isNaN(start) || isNaN(end) || end <= now) continue;
+		const probability = segment.precipitation_probability;
+		let condition = conditions[segment.precipitation_type];
+		if (condition === "rainy" && String(segment.intensity).includes("heavy")) condition = "pouring";
+		const isEvent = condition && (!isNumber(probability) || probability >= nowcastMinProbability);
+		if (!event && !isEvent) continue;
+		if (!isEvent) return { ...event, end: start };
+		const isLight = segment.intensity === "light";
+		if (!event) event = { condition, light: isLight, start, started: start <= now };
+		if (severity.indexOf(condition) > severity.indexOf(event.condition)) event.condition = condition;
+		event.light = event.light && isLight;
+		if (isNumber(probability)) event.probability = Math.max(event.probability || 0, probability);
+	}
+	return event;
+}
+
 function describeWeatherEvent(event, now, hass) {
 	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
 	if (event.started) return event.end ? `${name} until ${formatWeatherTime(event.end, hass)}` : null;
@@ -7211,11 +7252,20 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 	if (cardConfig.detailed) {
 		const day = getWeatherDay(now, hass);
 		const today = (forecasts.daily || []).find((entry) => getWeatherDay(entry.datetime, hass) === day);
-		if (isNumber(today?.temperature)) {
-			view.facts.push({ icon: "mdi:arrow-up", text: formatTemperature(today.temperature) });
-		}
-		if (isNumber(today?.templow)) view.facts.push({ icon: "mdi:arrow-down", text: formatTemperature(today.templow) });
-		const event = findWeatherEvent(forecasts.hourly, now, weatherState.attributes.precipitation_unit);
+		// The high and the low belong together and are shown as one fact
+		const range = [
+			["mdi:arrow-up", today?.temperature],
+			["mdi:arrow-down", today?.templow]
+		]
+			.filter(([, value]) => isNumber(value))
+			.map(([icon, value]) => ({ icon, text: formatTemperature(value) }));
+		if (range.length) view.facts.push({ ...range[0], extra: range[1] });
+		const nowcast = getNowcast(hass, cardConfig.nowcast_entity, now);
+		// The nowcast is more precise than the hourly forecast, which is only used after its end
+		const later = (forecasts.hourly || []).filter((entry) => !nowcast || Date.parse(entry.datetime) >= nowcast.end);
+		const event =
+			(nowcast && findNowcastEvent(nowcast.segments, now)) ||
+			findWeatherEvent(later, now, weatherState.attributes.precipitation_unit);
 		const text = event && describeWeatherEvent(event, now, hass);
 		if (text) view.event = { icon: weatherIcons[event.condition], text };
 	}
@@ -7265,7 +7315,8 @@ class WallpanelWeatherCard extends HTMLElement {
 			sensors: "Use other sensors",
 			temperature_entity: "Temperature",
 			humidity_entity: "Humidity",
-			uv_entity: "UV index"
+			uv_entity: "UV index",
+			nowcast_entity: "Rain forecast for the next hours (nowcast)"
 		};
 		const sensor = (name, deviceClass) => ({
 			name,
@@ -7283,7 +7334,8 @@ class WallpanelWeatherCard extends HTMLElement {
 					schema: [
 						sensor("temperature_entity", "temperature"),
 						sensor("humidity_entity", "humidity"),
-						sensor("uv_entity")
+						sensor("uv_entity"),
+						sensor("nowcast_entity")
 					]
 				}
 			],

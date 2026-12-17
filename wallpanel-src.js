@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.15";
+const version = "4.70.0-uberflyx.16";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7023,6 +7023,21 @@ const weatherEventHorizon = 24 * 60 * 60 * 1000;
 // The end of an event is only shown with its start if the event is not longer than this.
 const weatherEventMaxSpan = 6 * 60 * 60 * 1000;
 const weatherForecastFeatures = { daily: 1, hourly: 2 };
+// Erythemal UV dose in J/m² after which unprotected skin of the Fitzpatrick types I to VI burns.
+const burnDoses = [200, 250, 350, 450, 600, 1000];
+// A UV index of 1 is an erythemal irradiance of 0.025 W/m².
+const uvIndexIrradiance = 0.025;
+// Longer times to burn are not shown.
+const maxBurnMinutes = 120;
+const skinTypeOptions = [
+	{ value: "0", label: "Do not show" },
+	{ value: "1", label: "Type I: very fair, always burns" },
+	{ value: "2", label: "Type II: fair, burns easily" },
+	{ value: "3", label: "Type III: medium, sometimes burns" },
+	{ value: "4", label: "Type IV: olive, rarely burns" },
+	{ value: "5", label: "Type V: brown, very rarely burns" },
+	{ value: "6", label: "Type VI: dark brown or black, almost never burns" }
+];
 const uvColors = [
 	[3, "#66bb6a"],
 	[6, "#fdd835"],
@@ -7113,6 +7128,12 @@ function getWeatherDay(time, hass) {
 	return new Date(time).toLocaleDateString("en-CA", getWeatherTimeOptions(hass));
 }
 
+// Returns the estimated minutes until unprotected skin burns, or null without a skin type or UV.
+function getBurnMinutes(uvIndex, skinType) {
+	const dose = burnDoses[Number(skinType) - 1];
+	return dose && uvIndex > 0 ? dose / (uvIndex * uvIndexIrradiance * 60) : null;
+}
+
 // Unlikely rain or snow is not worth an announcement, if the forecast only has a probability.
 function isWeatherEvent(entry) {
 	if (!weatherEvents[entry.condition]) return false;
@@ -7197,10 +7218,15 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 	if (isNumber(humidity)) view.facts.push({ icon: "mdi:water-percent", text: `${Math.round(humidity)}%` });
 	if (isNumber(uvIndex)) {
 		const uv = Math.round(uvIndex);
+		const burnMinutes = getBurnMinutes(uvIndex, cardConfig.skin_type);
+		const hasBurnTime = burnMinutes !== null && burnMinutes <= maxBurnMinutes;
+		// Longer times are rounded to five minutes, as they are only an estimate
+		const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
+		const text = `UV ${uv}${hasBurnTime ? ` · burn in ${burnTime} min` : ""}`;
 		view.facts.push(
 			isNight
 				? { icon: "mdi:weather-sunset-down", text: "" }
-				: { icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color: uvColors.find(([limit]) => uv < limit)[1] }
+				: { icon: "mdi:sun-wireless-outline", text, color: uvColors.find(([limit]) => uv < limit)[1] }
 		);
 	}
 	return view;
@@ -7228,6 +7254,7 @@ class WallpanelWeatherCard extends HTMLElement {
 	static getConfigForm() {
 		const labels = {
 			detailed: "Show the high, the low and the next rain or storm",
+			skin_type: "Time to burn for skin type",
 			sensors: "Use other sensors",
 			temperature_entity: "Temperature",
 			humidity_entity: "Humidity",
@@ -7241,6 +7268,7 @@ class WallpanelWeatherCard extends HTMLElement {
 			schema: [
 				{ name: "entity", required: true, selector: { entity: { domain: "weather" } } },
 				{ name: "detailed", selector: { boolean: {} } },
+				{ name: "skin_type", selector: { select: { mode: "dropdown", options: skinTypeOptions } } },
 				{
 					name: "sensors",
 					type: "expandable",
@@ -7353,11 +7381,12 @@ class WallpanelWeatherCard extends HTMLElement {
 }
 
 // Returns the cards with the weather card changed, added at the end or removed.
-function setWeatherCard(cards, entity, detailed) {
+function setWeatherCard(cards, entity, detailed, skinType) {
 	const isWeatherCard = (card) => card?.type === `custom:${weatherCardType}`;
 	const change = (card) => {
-		const changed = { ...card, entity, detailed: true };
+		const changed = { ...card, entity, detailed: true, skin_type: skinType };
 		if (!detailed) delete changed.detailed;
+		if (!burnDoses[Number(skinType) - 1]) delete changed.skin_type;
 		return changed;
 	};
 	if (!entity) return cards.filter((card) => !isWeatherCard(card));
@@ -7448,6 +7477,12 @@ const cardEditorFields = {
 		helper: "Adds the high and low of the day and the time of the next rain or storm.",
 		selector: { boolean: {} }
 	},
+	weather_skin_type: {
+		label: "Time to burn",
+		helper: "Shown next to the UV index: an estimate of how long unprotected skin of this type takes to burn.",
+		required: true,
+		selector: { select: { mode: "dropdown", options: skinTypeOptions } }
+	},
 	info_shift: {
 		label: "Shift the idle screen",
 		helper: "Moves the clock and cards a little every five minutes to protect the screen.",
@@ -7499,7 +7534,8 @@ function readSettings(cardConfig) {
 		url: isMedia ? "" : imageUrl,
 		dim: dim ? Math.round(dim[1] * 100) : 0,
 		weather: weatherCard?.entity || "",
-		weather_detailed: Boolean(weatherCard?.detailed)
+		weather_detailed: Boolean(weatherCard?.detailed),
+		weather_skin_type: burnDoses[Number(weatherCard?.skin_type) - 1] ? String(weatherCard.skin_type) : "0"
 	};
 	for (const key of plainCardOptions) {
 		settings[key] = options[key];
@@ -7544,8 +7580,10 @@ function applySettings(cardConfig, settings, previous) {
 		result.media_type = isMedia && settings.media.media_content_type?.startsWith("image") ? "image" : "auto";
 	}
 	const weather = settings.weather || "";
-	if (weather !== previous.weather || Boolean(settings.weather_detailed) !== previous.weather_detailed) {
-		result.cards = setWeatherCard(result.cards || [], weather, settings.weather_detailed);
+	const weatherOptions = ["weather_detailed", "weather_skin_type"];
+	if (weather !== previous.weather || weatherOptions.some((key) => settings[key] !== previous[key])) {
+		const { weather_detailed: detailed, weather_skin_type: skinType } = settings;
+		result.cards = setWeatherCard(result.cards || [], weather, detailed, skinType);
 	}
 	if (settings.dim !== previous.dim) {
 		const overlay = "wallpanel-screensaver-image-overlay";
@@ -7717,7 +7755,8 @@ class WallpanelCardEditor extends HTMLElement {
 			url: background !== "url",
 			display_time: background === "none",
 			dim: background === "none",
-			weather_detailed: !this.settings.weather
+			weather_detailed: !this.settings.weather,
+			weather_skin_type: !this.settings.weather
 		};
 		this.form.hass = this.__hass;
 		this.form.schema = Object.entries(cardEditorFields)

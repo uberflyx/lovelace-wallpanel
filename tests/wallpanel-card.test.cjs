@@ -314,6 +314,19 @@ test("the editor adds, changes and removes the weather card", () => {
 	assert.deepEqual(edit({ type }, { weather: "weather.home" }).cards, [{ type: weatherType, entity: "weather.home" }]);
 });
 
+test("the editor sets the skin type of the weather card", () => {
+	const weatherType = "custom:wallpanel-weather-card";
+	let config = edit({ type }, { weather: "weather.home", weather_skin_type: "2" });
+	assert.deepEqual(config.cards, [{ type: weatherType, entity: "weather.home", skin_type: "2" }]);
+	assert.equal(readSettings(config).weather_skin_type, "2");
+	assert.equal(readSettings({ type, cards: [{ type: weatherType, entity: "weather.home", skin_type: 3 }] }).weather_skin_type, "3");
+	config = edit(config, { weather_detailed: true });
+	assert.deepEqual(config.cards[0], { type: weatherType, entity: "weather.home", detailed: true, skin_type: "2" });
+	config = edit(config, { weather_skin_type: "0" });
+	assert.deepEqual(config.cards[0], { type: weatherType, entity: "weather.home", detailed: true });
+	assert.equal(readSettings(config).weather_skin_type, "0");
+});
+
 test("the shift of the idle screen can be chosen", () => {
 	assert.equal(readSettings({ type }).info_shift, "none");
 	assert.equal(readSettings({ type, info_shift: false }).info_shift, "none");
@@ -424,6 +437,20 @@ test("other sensors can replace the values of the weather entity", () => {
 		{ "sensor.outside": { state: "30.6" }, "sensor.uv": { state: "11" } }
 	);
 	assert.deepEqual(rows(), ["[weather-sunny] 31° Sunny", "[sun-wireless-outline] UV 11"]);
+});
+
+test("the time to burn follows the UV index and the skin type", () => {
+	const withUv = (uv) => ({ "weather.home": { state: "sunny", attributes: { temperature: 20, uv_index: uv } } });
+	const uvRow = (skinType, uv, states = {}) =>
+		createWeatherCard({ skin_type: skinType }, { ...withUv(uv), ...states }).rows()[1];
+	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 \u00b7 burn in 15 min");
+	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 \u00b7 burn in 12 min");
+	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 \u00b7 burn in 60 min");
+	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 \u00b7 burn in 40 min");
+	assert.equal(uvRow("2", 1), "[sun-wireless-outline] UV 1", "Times of more than two hours are not shown");
+	assert.equal(uvRow("2", 0), "[sun-wireless-outline] UV 0");
+	assert.equal(uvRow("0", 11), "[sun-wireless-outline] UV 11");
+	assert.equal(uvRow("2", 11, { "sun.sun": { state: "below_horizon" } }), "[weather-sunset-down]");
 });
 
 test("the detailed weather card adds the high, the low and the next event", async () => {

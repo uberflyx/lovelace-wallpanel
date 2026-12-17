@@ -419,16 +419,16 @@ function createWeatherCard(cardConfig, states, forecasts = {}) {
 
 test("the weather card shows the current weather without a forecast", () => {
 	const { card, hass, rows, subscriptions } = createWeatherCard({});
-	assert.deepEqual(rows(), ["[weather-sunny] 24° Sunny", "[water-percent] 47% [sun-wireless-outline] UV 7"]);
+	assert.deepEqual(rows(), ["[weather-sunny] 24°", "[water-percent] 47% [sun-wireless-outline] UV 7"]);
 	assert.equal(card.shadowRoot.children[1].children[1].children[1].style.color, "#ff9800");
 	assert.equal(subscriptions.length, 0);
 	card.hass = { ...hass, states: { ...hass.states, "sun.sun": { state: "below_horizon" } } };
-	assert.deepEqual(rows(), ["[weather-sunny] 24° Sunny", "[water-percent] 47%"]);
+	assert.deepEqual(rows(), ["[weather-sunny] 24°", "[water-percent] 47%"]);
 });
 
 test("values that a weather provider does not have are left out", () => {
 	const { rows } = createWeatherCard({}, { "weather.home": { state: "cloudy", attributes: { temperature: 18 } } });
-	assert.deepEqual(rows(), ["[weather-cloudy] 18° Cloudy", ""]);
+	assert.deepEqual(rows(), ["[weather-cloudy] 18°", ""]);
 	assert.deepEqual(createWeatherCard({}, { "weather.home": { state: "unavailable", attributes: {} } }).rows(), [
 		"The weather is not available"
 	]);
@@ -439,17 +439,17 @@ test("other sensors can replace the values of the weather entity", () => {
 		{ temperature_entity: "sensor.outside", uv_entity: "sensor.uv", humidity_entity: "sensor.missing" },
 		{ "sensor.outside": { state: "30.6" }, "sensor.uv": { state: "11" } }
 	);
-	assert.deepEqual(rows(), ["[weather-sunny] 31° Sunny", "[sun-wireless-outline] UV 11"]);
+	assert.deepEqual(rows(), ["[weather-sunny] 31°", "[sun-wireless-outline] UV 11"]);
 });
 
 test("the time to burn follows the UV index and the skin type", () => {
 	const withUv = (uv) => ({ "weather.home": { state: "sunny", attributes: { temperature: 20, uv_index: uv } } });
 	const uvRow = (skinType, uv, states = {}) =>
 		createWeatherCard({ skin_type: skinType }, { ...withUv(uv), ...states }).rows()[1];
-	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 15 min");
-	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 12 min");
-	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 60 min");
-	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 \u00b7 [fire] 40 min");
+	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 [fire] 15 min");
+	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 [fire] 12 min");
+	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 [fire] 60 min");
+	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 [fire] 40 min");
 	assert.equal(uvRow("2", 1), "[sun-wireless-outline] UV 1", "Times of more than two hours are not shown");
 	assert.equal(uvRow("2", 0), "", "A UV index of zero is not shown");
 	assert.equal(uvRow("0", 11), "[sun-wireless-outline] UV 11");
@@ -470,7 +470,7 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 			["daily", "hourly"]
 		);
 		assert.deepEqual(rows(), [
-			"[weather-sunny] 24° Sunny",
+			"[weather-sunny] 24°",
 			"[arrow-up] 31° [arrow-down] 20° [water-percent] 47% [sun-wireless-outline] UV 7",
 			"[weather-rainy] Rain at 10:00 → 11:00"
 		]);
@@ -491,7 +491,7 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		tomorrow[0].precipitation_probability = 44.6;
 		tomorrow.push({ datetime: "2026-12-18T06:00:00Z", condition: "cloudy" });
 		subscriptions[1].callback({ forecast: tomorrow });
-		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00 → 06:00 · 45%");
+		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00 → 06:00 45%");
 		card.isConnected = false;
 		card.disconnectedCallback();
 		await settle();
@@ -520,11 +520,11 @@ test("a nowcast gives the time of the next rain to the minute", () => {
 		const dry = segment(0, 14, "none", 0);
 		assert.equal(
 			event([dry, segment(14, 30, "rain", 80), segment(30, 46, "rain", 60, "heavy"), segment(46, 180, "none", 5)]),
-			"[weather-pouring] Heavy rain at 08:34 \u2192 09:06 \u00b7 80%"
+			"[weather-pouring] Heavy rain at 08:34 \u2192 09:06 80%"
 		);
 		assert.equal(
 			event([dry, segment(14, 30, "rain", 80, "light"), segment(30, 180, "none", 0)]),
-			"[weather-rainy] Light rain at 08:34 \u2192 08:50 \u00b7 80%"
+			"[weather-rainy] Light rain at 08:34 \u2192 08:50 80%"
 		);
 		assert.equal(
 			event([segment(-10, 20, "rain", 90), segment(20, 180, "none", 0)]),

@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.20";
+const version = "4.70.0-uberflyx.22";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7074,13 +7074,6 @@ const weatherCardStyles = `
 		font-weight: 300;
 		line-height: 1;
 	}
-	.condition {
-		margin-left: 0.7em;
-		/* Lower case letters look too low next to the digits when the line is centred */
-		padding-bottom: 0.2em;
-		font-size: 1.25em;
-		color: var(--secondary-text-color);
-	}
 	.facts {
 		flex-wrap: wrap;
 		margin-top: 0.4em;
@@ -7096,8 +7089,16 @@ const weatherCardStyles = `
 		--mdc-icon-size: 1.2em;
 		margin-right: 0.3em;
 	}
-	.fact ha-icon:not(:first-child) {
-		margin-left: 0.3em;
+	.extra {
+		display: flex;
+		align-items: center;
+		margin-left: 0.6em;
+		/* A second value does not take the colour of the first */
+		color: var(--secondary-text-color);
+	}
+	.detail {
+		margin-left: 0.7em;
+		opacity: 0.6;
 	}
 	.event {
 		/* A pill that is only as wide as its text */
@@ -7227,8 +7228,7 @@ function describeWeatherEvent(event, now, hass) {
 	const start = formatWeatherTime(event.start, hass);
 	const isShort = event.end && event.end - event.start <= weatherEventMaxSpan;
 	const time = `at ${start}${isShort ? ` → ${formatWeatherTime(event.end, hass)}` : ""}`;
-	const probability = isNumber(event.probability) ? ` · ${Math.round(event.probability)}%` : "";
-	return `${name} ${day}${time}${probability}`;
+	return `${name} ${day}${time}`;
 }
 
 // Returns what the weather card shows, or null if the weather is not available.
@@ -7267,7 +7267,10 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 			(nowcast && findNowcastEvent(nowcast.segments, now)) ||
 			findWeatherEvent(later, now, weatherState.attributes.precipitation_unit);
 		const text = event && describeWeatherEvent(event, now, hass);
-		if (text) view.event = { icon: weatherIcons[event.condition], text };
+		// The probability is of no interest once the event has started
+		const hasProbability = text && !event.started && isNumber(event.probability);
+		const detail = hasProbability ? `${Math.round(event.probability)}%` : "";
+		if (text) view.event = { icon: weatherIcons[event.condition], text, detail };
 	}
 	if (isNumber(humidity)) view.facts.push({ icon: "mdi:water-percent", text: `${Math.round(humidity)}%` });
 	// The UV index is of no interest at night or when it is zero
@@ -7279,7 +7282,6 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 		if (burnMinutes !== null && burnMinutes <= maxBurnMinutes) {
 			// Longer times are rounded to five minutes, as they are only an estimate
 			const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
-			fact.text += " ·";
 			fact.extra = { icon: "mdi:fire", text: `${burnTime} min` };
 		}
 		view.facts.push(fact);
@@ -7411,20 +7413,23 @@ class WallpanelWeatherCard extends HTMLElement {
 		if (!view) {
 			card.append(createWeatherElement("unavailable", "", "The weather is not available"));
 		} else {
+			// The icon stands for the condition, which is only added as its label
 			const now = createWeatherElement("now", view.icon);
-			now.append(
-				createWeatherElement("temperature", "", view.temperature),
-				createWeatherElement("condition", "", view.condition)
-			);
+			now.setAttribute("aria-label", view.condition);
+			now.append(createWeatherElement("temperature", "", view.temperature));
 			const facts = createWeatherElement("facts");
 			for (const { icon, text, color, extra } of view.facts) {
 				const fact = createWeatherElement("fact", icon, text);
 				if (color) fact.style.color = color;
-				if (extra) fact.append(createWeatherIcon(extra.icon), extra.text);
+				if (extra) fact.append(createWeatherElement("extra", extra.icon, extra.text));
 				facts.append(fact);
 			}
 			card.append(now, facts);
-			if (view.event) card.append(createWeatherElement("event", view.event.icon, view.event.text));
+			if (view.event) {
+				const event = createWeatherElement("event", view.event.icon, view.event.text);
+				if (view.event.detail) event.append(createWeatherElement("detail", "", view.event.detail));
+				card.append(event);
+			}
 		}
 		// replaceChildren() is not available before Chrome 86
 		this.shadowRoot.textContent = "";

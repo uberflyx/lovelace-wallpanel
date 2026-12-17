@@ -7220,22 +7220,19 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 		if (text) view.event = { icon: weatherIcons[event.condition], text };
 	}
 	if (isNumber(humidity)) view.facts.push({ icon: "mdi:water-percent", text: `${Math.round(humidity)}%` });
-	if (isNumber(uvIndex)) {
+	// The UV index is of no interest at night or when it is zero
+	if (isNumber(uvIndex) && Math.round(uvIndex) > 0 && !isNight) {
 		const uv = Math.round(uvIndex);
 		const color = uvColors.find(([limit]) => uv < limit)[1];
 		const burnMinutes = getBurnMinutes(uvIndex, cardConfig.skin_type);
-		if (isNight) {
-			view.facts.push({ icon: "mdi:weather-sunset-down", text: "" });
-		} else {
-			const fact = { icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color };
-			if (burnMinutes !== null && burnMinutes <= maxBurnMinutes) {
-				// Longer times are rounded to five minutes, as they are only an estimate
-				const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
-				fact.text += " ·";
-				fact.extra = { icon: "mdi:fire", text: `${burnTime} min` };
-			}
-			view.facts.push(fact);
+		const fact = { icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color };
+		if (burnMinutes !== null && burnMinutes <= maxBurnMinutes) {
+			// Longer times are rounded to five minutes, as they are only an estimate
+			const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
+			fact.text += " ·";
+			fact.extra = { icon: "mdi:fire", text: `${burnTime} min` };
 		}
+		view.facts.push(fact);
 	}
 	return view;
 }

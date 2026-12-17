@@ -420,7 +420,7 @@ test("the weather card shows the current weather without a forecast", () => {
 	assert.equal(card.shadowRoot.children[1].children[1].children[1].style.color, "#ff9800");
 	assert.equal(subscriptions.length, 0);
 	card.hass = { ...hass, states: { ...hass.states, "sun.sun": { state: "below_horizon" } } };
-	assert.deepEqual(rows(), ["[weather-sunny] 24° Sunny", "[water-percent] 47% [weather-sunset-down]"]);
+	assert.deepEqual(rows(), ["[weather-sunny] 24° Sunny", "[water-percent] 47%"]);
 });
 
 test("values that a weather provider does not have are left out", () => {
@@ -448,9 +448,9 @@ test("the time to burn follows the UV index and the skin type", () => {
 	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 \u00b7 [fire] 60 min");
 	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 \u00b7 [fire] 40 min");
 	assert.equal(uvRow("2", 1), "[sun-wireless-outline] UV 1", "Times of more than two hours are not shown");
-	assert.equal(uvRow("2", 0), "[sun-wireless-outline] UV 0");
+	assert.equal(uvRow("2", 0), "", "A UV index of zero is not shown");
 	assert.equal(uvRow("0", 11), "[sun-wireless-outline] UV 11");
-	assert.equal(uvRow("2", 11, { "sun.sun": { state: "below_horizon" } }), "[weather-sunset-down]");
+	assert.equal(uvRow("2", 11, { "sun.sun": { state: "below_horizon" } }), "", "Nor the UV index at night");
 });
 
 test("the detailed weather card adds the high, the low and the next event", async () => {

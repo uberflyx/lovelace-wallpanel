@@ -75,7 +75,7 @@ The cards and badges are positionend by a [Grid_Layout](https://developer.mozill
 
 
 ### Card at the bottom
-**bottom_card** shows one more card at the bottom of the screen, for example an energy or media card.
+**bottom_card** shows one more card across the bottom of the screen, for example an energy or media card.
 The info box with the clock and the other cards then starts at the top, and `info_shift` is not used.
 
 ```yaml
@@ -93,7 +93,8 @@ The card can be styled through the element `wallpanel-screensaver-bottom-card`:
 ```yaml
 style:
   wallpanel-screensaver-bottom-card:
-    width: 90vw
+    left: 10vw
+    right: 10vw
     --ha-card-background: none
 ```
 

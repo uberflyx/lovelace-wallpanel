@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.23";
+const version = "4.70.0-uberflyx.24";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -2316,10 +2316,9 @@ function initWallpanel() {
 			this.bottomCardContainer.removeAttribute("style");
 			this.bottomCardContainer.style.display = hasBottomCard ? "block" : "none";
 			this.bottomCardContainer.style.position = "absolute";
-			this.bottomCardContainer.style.bottom = "25px";
-			this.bottomCardContainer.style.left = "50%";
-			this.bottomCardContainer.style.transform = "translateX(-50%)";
-			this.bottomCardContainer.style.width = "min(92vw, 500px)";
+			this.bottomCardContainer.style.bottom = "0";
+			this.bottomCardContainer.style.left = "0";
+			this.bottomCardContainer.style.right = "0";
 			this.bottomCardContainer.style.pointerEvents = config.content_interaction ? "auto" : "none";
 
 			this.screensaverOverlay.removeAttribute("style");

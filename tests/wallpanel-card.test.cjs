@@ -443,10 +443,10 @@ test("the time to burn follows the UV index and the skin type", () => {
 	const withUv = (uv) => ({ "weather.home": { state: "sunny", attributes: { temperature: 20, uv_index: uv } } });
 	const uvRow = (skinType, uv, states = {}) =>
 		createWeatherCard({ skin_type: skinType }, { ...withUv(uv), ...states }).rows()[1];
-	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 \u00b7 burn in 15 min");
-	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 \u00b7 burn in 12 min");
-	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 \u00b7 burn in 60 min");
-	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 \u00b7 burn in 40 min");
+	assert.equal(uvRow("2", 11), "[sun-wireless-outline] UV 11 [fire] 15 min");
+	assert.equal(uvRow(1, 11), "[sun-wireless-outline] UV 11 [fire] 12 min");
+	assert.equal(uvRow("6", 11), "[sun-wireless-outline] UV 11 [fire] 60 min");
+	assert.equal(uvRow("2", 4.4), "[sun-wireless-outline] UV 4 [fire] 40 min");
 	assert.equal(uvRow("2", 1), "[sun-wireless-outline] UV 1", "Times of more than two hours are not shown");
 	assert.equal(uvRow("2", 0), "[sun-wireless-outline] UV 0");
 	assert.equal(uvRow("0", 11), "[sun-wireless-outline] UV 11");
@@ -469,12 +469,12 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		assert.deepEqual(rows(), [
 			"[weather-sunny] 24° Sunny",
 			"[arrow-up] 31° [arrow-down] 20° [water-percent] 47% [sun-wireless-outline] UV 7",
-			"[weather-rainy] Rain from 10:00 until 11:00"
+			"[weather-rainy] Rain at 10:00 → 11:00"
 		]);
 		subscriptions[1].callback({ forecast: hours(["rainy", 1], ["rainy", 1], ["sunny", 0]) });
 		assert.equal(rows()[2], "[weather-rainy] Rain until 10:00");
 		subscriptions[1].callback({ forecast: hours(["sunny", 0], ["rainy", 0.1], ["snowy", 0.2], ["sunny", 0]) });
-		assert.equal(rows()[2], "[weather-snowy] Light snow from 09:00 until 11:00");
+		assert.equal(rows()[2], "[weather-snowy] Light snow at 09:00 → 11:00");
 		const long = hours(["sunny"], ...Array(7).fill(["rainy", 1]), ["sunny"]);
 		subscriptions[1].callback({ forecast: long });
 		assert.equal(rows()[2], "[weather-rainy] Rain at 09:00", "The end of a long event is not shown");
@@ -488,7 +488,7 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		tomorrow[0].precipitation_probability = 44.6;
 		tomorrow.push({ datetime: "2026-12-18T06:00:00Z", condition: "cloudy" });
 		subscriptions[1].callback({ forecast: tomorrow });
-		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow from 04:00 until 06:00 · 45%");
+		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00 → 06:00 · 45%");
 		card.isConnected = false;
 		card.disconnectedCallback();
 		await settle();

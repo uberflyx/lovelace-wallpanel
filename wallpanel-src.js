@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.17";
+const version = "4.70.0-uberflyx.18";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7182,7 +7182,7 @@ function describeWeatherEvent(event, now, hass) {
 	const day = getWeatherDay(event.start, hass) === getWeatherDay(now, hass) ? "" : "tomorrow ";
 	const start = formatWeatherTime(event.start, hass);
 	const isShort = event.end && event.end - event.start <= weatherEventMaxSpan;
-	const time = isShort ? `from ${start} until ${formatWeatherTime(event.end, hass)}` : `at ${start}`;
+	const time = `at ${start}${isShort ? ` → ${formatWeatherTime(event.end, hass)}` : ""}`;
 	const probability = isNumber(event.probability) ? ` · ${Math.round(event.probability)}%` : "";
 	return `${name} ${day}${time}${probability}`;
 }
@@ -7219,16 +7219,18 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 	if (isNumber(humidity)) view.facts.push({ icon: "mdi:water-percent", text: `${Math.round(humidity)}%` });
 	if (isNumber(uvIndex)) {
 		const uv = Math.round(uvIndex);
+		const color = uvColors.find(([limit]) => uv < limit)[1];
 		const burnMinutes = getBurnMinutes(uvIndex, cardConfig.skin_type);
-		const hasBurnTime = burnMinutes !== null && burnMinutes <= maxBurnMinutes;
-		// Longer times are rounded to five minutes, as they are only an estimate
-		const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
-		const text = `UV ${uv}${hasBurnTime ? ` · burn in ${burnTime} min` : ""}`;
-		view.facts.push(
-			isNight
-				? { icon: "mdi:weather-sunset-down", text: "" }
-				: { icon: "mdi:sun-wireless-outline", text, color: uvColors.find(([limit]) => uv < limit)[1] }
-		);
+		if (isNight) {
+			view.facts.push({ icon: "mdi:weather-sunset-down", text: "" });
+		} else {
+			view.facts.push({ icon: "mdi:sun-wireless-outline", text: `UV ${uv}`, color });
+			if (burnMinutes !== null && burnMinutes <= maxBurnMinutes) {
+				// Longer times are rounded to five minutes, as they are only an estimate
+				const burnTime = burnMinutes < 30 ? Math.round(burnMinutes) : Math.round(burnMinutes / 5) * 5;
+				view.facts.push({ icon: "mdi:fire", text: `${burnTime} min`, color });
+			}
+		}
 	}
 	return view;
 }

@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.25";
+const version = "4.70.0-uberflyx.26";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -348,6 +348,29 @@ const pinPadStyles = `
 		}
 	}
 `;
+
+// Returns the entities that are used anywhere in the configuration of a card.
+function getCardEntities(cardConfig, hass) {
+	if (typeof cardConfig === "string") return hass?.states[cardConfig] ? [cardConfig] : [];
+	if (!cardConfig || typeof cardConfig !== "object") return [];
+	return Object.values(cardConfig).flatMap((value) => getCardEntities(value, hass));
+}
+
+// The card at the bottom is only shown while one of its entities has something to show. These are
+// not zero or unknown, and not a media player that is off. Cards without entities are always shown.
+function isBottomCardActive(cardConfig, hass) {
+	if (!cardConfig?.type) return false;
+	const entities = getCardEntities(cardConfig, hass);
+	return (
+		!entities.length ||
+		entities.some((entityId) => {
+			const { state } = hass.states[entityId];
+			if (["unavailable", "unknown", ""].includes(state)) return false;
+			if (entityId.startsWith("media_player.")) return !["off", "idle", "standby"].includes(state);
+			return Number(state) !== 0;
+		})
+	);
+}
 
 let dashboardConfig = {};
 let config = {};
@@ -1989,6 +2012,7 @@ function initWallpanel() {
 				this.__views.forEach((view) => {
 					view.hass = this.hass;
 				});
+				this.updateBottomCard();
 
 				if (mediaSourceType() == "media-entity-image") {
 					this.switchActiveMedia("entity_update");
@@ -2312,9 +2336,7 @@ function initWallpanel() {
 			this.fixedInfoBox.style.pointerEvents = "none";
 			this.fixedInfoBox.style.cssText = this.infoBox.style.cssText;
 
-			const hasBottomCard = Boolean(config.bottom_card?.type);
 			this.bottomCardContainer.removeAttribute("style");
-			this.bottomCardContainer.style.display = hasBottomCard ? "block" : "none";
 			this.bottomCardContainer.style.position = "absolute";
 			this.bottomCardContainer.style.bottom = "0";
 			this.bottomCardContainer.style.left = "0";
@@ -2362,7 +2384,9 @@ function initWallpanel() {
 				this.infoBoxPosY.style.animation = "";
 			}
 
-			const hasBottomCard = Boolean(config.bottom_card?.type);
+			const hasBottomCard = isBottomCardActive(config.bottom_card, this.hass);
+			this.bottomCardContainer.style.display = hasBottomCard ? "block" : "none";
+			this.infoBoxPosX.style.alignItems = "";
 			// A card at the bottom leaves no room to shift the info box
 			this.infoBox.style.animation =
 				infoShiftPositions[config.info_shift] && !hasBottomCard
@@ -2799,10 +2823,20 @@ function initWallpanel() {
 			setTimeout(this.updateShadowStyle.bind(this), 500);
 		}
 
+		// Shows or hides the card at the bottom when its entities start or stop having something to show.
+		updateBottomCard() {
+			if (isBottomCardActive(config.bottom_card, this.hass) === this.bottomCardActive) return;
+			const cardElement = this.bottomCardContainer.firstElementChild;
+			this.__cards = this.__cards.filter((card) => card !== cardElement);
+			this.createBottomCard();
+			this.updateStyle();
+		}
+
 		// Shows the card of the option bottom_card at the bottom of the screen.
 		createBottomCard() {
 			this.bottomCardContainer.textContent = "";
-			if (!config.bottom_card?.type) return;
+			this.bottomCardActive = isBottomCardActive(config.bottom_card, this.hass);
+			if (!this.bottomCardActive) return;
 			const cardConfig = JSON.parse(JSON.stringify(config.bottom_card));
 			if (cardConfig.type.includes("energy")) {
 				cardConfig.collection_key = "energy_wallpanel";
@@ -7615,7 +7649,8 @@ const cardEditorFields = {
 	},
 	bottom_card_type: {
 		label: "Card at the bottom",
-		helper: "Shows one more card at the bottom of the idle screen. The clock and the other cards move to the top.",
+		helper:
+			"Shows one more card at the bottom while it has something to show. The clock and the other cards move to the top.",
 		required: true,
 		selector: { select: { mode: "dropdown", options: [] } }
 	},

@@ -78,6 +78,9 @@ The cards and badges are positionend by a [Grid_Layout](https://developer.mozill
 **bottom_card** shows one more card across the bottom of the screen, for example an energy or media card.
 The info box with the clock and the other cards then starts at the top, and `info_shift` is not used.
 
+The card is hidden while none of its entities has something to show: all of them are zero, unknown or unavailable, or a media player that is off or idle.
+The info box then returns to its normal position. A card without entities is always shown.
+
 ```yaml
 bottom_card:
   type: custom:power-flow-card-plus

@@ -49,7 +49,8 @@ const {
 	applySettings,
 	extractWallpanelConfig,
 	findWeatherEvent,
-	getInfoShiftKeyframes
+	getInfoShiftKeyframes,
+	isBottomCardActive
 } = new Function(
 	"HTMLElement",
 	"document",
@@ -70,7 +71,8 @@ const {
 			applySettings,
 			extractWallpanelConfig,
 			findWeatherEvent,
-			getInfoShiftKeyframes
+			getInfoShiftKeyframes,
+			isBottomCardActive
 		};`
 )(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
 
@@ -587,4 +589,23 @@ test("one card can be shown at the bottom, which replaces the shift", () => {
 	assert.ok(types.some(({ value }) => value === flow.type), "The current type can always be chosen");
 	change({ bottom_card_type: "none" });
 	assert.deepEqual(editor.events.at(-1).detail.config, { type, idle_time: 60 });
+});
+
+test("the card at the bottom is hidden when it has nothing to show", () => {
+	const flow = { type: "custom:flow", entities: { grid: { entity: "sensor.grid" }, solar: ["sensor.solar"] } };
+	const isActive = (card, states) =>
+		isBottomCardActive(card, {
+			states: Object.fromEntries(Object.entries(states).map(([entityId, state]) => [entityId, { state }]))
+		});
+	assert.equal(isActive(flow, { "sensor.grid": "unknown", "sensor.solar": "unavailable" }), false);
+	assert.equal(isActive(flow, { "sensor.grid": "0", "sensor.solar": "0.0" }), false);
+	assert.equal(isActive(flow, { "sensor.grid": "0", "sensor.solar": "12" }), true);
+	assert.equal(isActive(flow, { "sensor.grid": "-350", "sensor.solar": "unknown" }), true);
+	const media = { type: "media-control", entity: "media_player.hifi" };
+	assert.equal(isActive(media, { "media_player.hifi": "idle" }), false);
+	assert.equal(isActive(media, { "media_player.hifi": "playing" }), true);
+	const door = { type: "tile", entity: "binary_sensor.door" };
+	assert.equal(isActive(door, { "binary_sensor.door": "off" }), true, "Off is a value of other entities");
+	assert.equal(isActive({ type: "energy-distribution" }, {}), true);
+	assert.equal(isActive(null, {}), false);
 });

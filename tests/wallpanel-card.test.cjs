@@ -545,6 +545,19 @@ test("a nowcast gives the time of the next rain to the minute", () => {
 	}
 });
 
+test("the time format can differ from the user profile", () => {
+	const realNow = Date.now;
+	Date.now = () => now;
+	try {
+		const forecasts = { hourly: hours(["sunny", 0], ...Array(5).fill(["sunny", 0]), ["rainy", 2], ["sunny", 0]) };
+		const event = (cardConfig) => createWeatherCard({ detailed: true, ...cardConfig }, {}, forecasts).rows()[2];
+		assert.equal(event({ time_format: "24" }), "[weather-rainy] Rain at 14:00 \u2192 15:00");
+		assert.match(event({ time_format: "12" }), /Rain at 0?2:00\s?pm/i);
+	} finally {
+		Date.now = realNow;
+	}
+});
+
 test("only the forecasts that the weather entity supports are requested", () => {
 	const state = { state: "sunny", attributes: { temperature: 20, supported_features: 1 } };
 	const { subscriptions } = createWeatherCard({ detailed: true }, { "weather.home": state });

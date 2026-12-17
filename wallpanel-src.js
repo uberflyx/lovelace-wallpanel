@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.24";
+const version = "4.70.0-uberflyx.25";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7067,6 +7067,13 @@ const burnDoses = [200, 250, 350, 450, 600, 1000];
 const uvIndexIrradiance = 0.025;
 // Longer times to burn are not shown.
 const maxBurnMinutes = 120;
+const weatherTimeFormatOptions = [
+	{ value: "", label: "As in the user profile" },
+	{ value: "12", label: "12 hours" },
+	{ value: "24", label: "24 hours" }
+];
+// A line of the weather card that is too long is made smaller, but not smaller than this.
+const minWeatherLineScale = 0.7;
 const skinTypeOptions = [
 	{ value: "0", label: "Do not show" },
 	{ value: "1", label: "Type I: very fair, always burns" },
@@ -7089,7 +7096,7 @@ const weatherCardStyles = `
 		font-size: 16px;
 	}
 	ha-card {
-		padding: 0.75em 1em;
+		padding: 0.75em 0.25em;
 		text-align: center;
 		color: var(--primary-text-color);
 	}
@@ -7117,7 +7124,7 @@ const weatherCardStyles = `
 	}
 	.fact {
 		/* The top margin separates the lines when the facts do not fit on one */
-		margin: 0.35em 0.6em 0;
+		margin: 0.35em 0.5em 0;
 		white-space: nowrap;
 	}
 	.fact ha-icon,
@@ -7166,9 +7173,9 @@ function getWeatherTimeOptions(hass) {
 	return hass.locale?.time_zone === "server" && hass.config?.time_zone ? { timeZone: hass.config.time_zone } : {};
 }
 
-function formatWeatherTime(time, hass) {
+function formatWeatherTime(time, hass, preferredFormat) {
 	const options = { hour: "2-digit", minute: "2-digit", ...getWeatherTimeOptions(hass) };
-	const timeFormat = hass.locale?.time_format;
+	const timeFormat = preferredFormat || hass.locale?.time_format;
 	if (timeFormat === "12" || timeFormat === "24") options.hourCycle = timeFormat === "12" ? "h12" : "h23";
 	return new Date(time).toLocaleTimeString(hass.locale?.language, options);
 }
@@ -7257,13 +7264,14 @@ function findNowcastEvent(segments, now) {
 	return event;
 }
 
-function describeWeatherEvent(event, now, hass) {
+function describeWeatherEvent(event, now, hass, timeFormat) {
+	const formatTime = (time) => formatWeatherTime(time, hass, timeFormat);
 	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
-	if (event.started) return event.end ? `${name} until ${formatWeatherTime(event.end, hass)}` : null;
+	if (event.started) return event.end ? `${name} until ${formatTime(event.end)}` : null;
 	const day = getWeatherDay(event.start, hass) === getWeatherDay(now, hass) ? "" : "tomorrow ";
-	const start = formatWeatherTime(event.start, hass);
+	const start = formatTime(event.start);
 	const isShort = event.end && event.end - event.start <= weatherEventMaxSpan;
-	const time = `at ${start}${isShort ? ` → ${formatWeatherTime(event.end, hass)}` : ""}`;
+	const time = `at ${start}${isShort ? ` → ${formatTime(event.end)}` : ""}`;
 	return `${name} ${day}${time}`;
 }
 
@@ -7302,7 +7310,7 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 		const event =
 			(nowcast && findNowcastEvent(nowcast.segments, now)) ||
 			findWeatherEvent(later, now, weatherState.attributes.precipitation_unit);
-		const text = event && describeWeatherEvent(event, now, hass);
+		const text = event && describeWeatherEvent(event, now, hass, cardConfig.time_format);
 		// The probability is of no interest once the event has started
 		const hasProbability = text && !event.started && isNumber(event.probability);
 		const detail = hasProbability ? `${Math.round(event.probability)}%` : "";
@@ -7350,6 +7358,7 @@ class WallpanelWeatherCard extends HTMLElement {
 		const labels = {
 			detailed: "Show the high, the low and the next rain or storm",
 			skin_type: "Time to burn for skin type",
+			time_format: "Time format",
 			sensors: "Use other sensors",
 			temperature_entity: "Temperature",
 			humidity_entity: "Humidity",
@@ -7365,6 +7374,7 @@ class WallpanelWeatherCard extends HTMLElement {
 				{ name: "entity", required: true, selector: { entity: { domain: "weather" } } },
 				{ name: "detailed", selector: { boolean: {} } },
 				{ name: "skin_type", selector: { select: { mode: "dropdown", options: skinTypeOptions } } },
+				{ name: "time_format", selector: { select: { mode: "dropdown", options: weatherTimeFormatOptions } } },
 				{
 					name: "sensors",
 					type: "expandable",
@@ -7402,10 +7412,28 @@ class WallpanelWeatherCard extends HTMLElement {
 
 	connectedCallback() {
 		this.updateSubscriptions();
+		if (typeof ResizeObserver !== "undefined") {
+			this.resizeObserver = new ResizeObserver(() => this.fitLines());
+			this.resizeObserver.observe(this);
+		}
 	}
 
 	disconnectedCallback() {
 		this.updateSubscriptions();
+		this.resizeObserver?.disconnect();
+	}
+
+	// Makes a line smaller if it does not fit into the width of the card.
+	fitLines() {
+		const card = this.shadowRoot?.querySelector("ha-card");
+		if (!card?.clientWidth) return;
+		const { paddingLeft, paddingRight } = getComputedStyle(card);
+		const available = card.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+		for (const line of card.querySelectorAll(".facts, .event")) {
+			line.style.cssText = "width: max-content; max-width: none; white-space: nowrap";
+			const scale = (available / line.offsetWidth) * 0.98;
+			line.style.cssText = scale < 1 ? `font-size: ${Math.max(scale, minWeatherLineScale)}em` : "";
+		}
 	}
 
 	// Forecasts are only needed for the detailed card, and only while it is part of the page.
@@ -7470,6 +7498,7 @@ class WallpanelWeatherCard extends HTMLElement {
 		// replaceChildren() is not available before Chrome 86
 		this.shadowRoot.textContent = "";
 		this.shadowRoot.append(style, card);
+		if (this.resizeObserver) this.fitLines();
 	}
 
 	getCardSize() {

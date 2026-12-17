@@ -118,6 +118,7 @@ cards:
 | `entity` | The weather entity. | |
 | `detailed` | Also show the high and low of the day and the time of the next rain, snow or storm. | `false` |
 | `skin_type` | Fitzpatrick skin type from `1` (very fair) to `6` (dark brown or black). Adds the estimated time to burn to the UV index. | |
+| `time_format` | `12` or `24` hours for the times of an event. By default the setting of the user profile is used. | |
 | `temperature_entity` | A sensor to use for the temperature instead of the weather entity. | |
 | `humidity_entity` | A sensor to use for the humidity instead of the weather entity. | |
 | `uv_entity` | A sensor to use for the UV index instead of the weather entity. | |
@@ -131,7 +132,7 @@ With a `skin_type` the card shows how long unprotected skin of that type can tak
 
 The `nowcast_entity` needs an attribute `segments` in the format that the action `google_weather.get_minute_forecast` returns: a list with `start_time`, `end_time`, `precipitation_type`, `precipitation_probability` and `intensity`. Precipitation with a probability below 30 % is ignored. The hourly forecast is only used for the time after the nowcast.
 
-The size of the card follows its font size:
+The size of the card follows its font size. A line that does not fit is made smaller:
 
 ```yaml
   - type: custom:wallpanel-weather-card

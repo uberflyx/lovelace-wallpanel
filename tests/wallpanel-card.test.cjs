@@ -442,19 +442,26 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		assert.deepEqual(rows(), [
 			"[weather-sunny] 24° Sunny",
 			"[arrow-up] 31° [arrow-down] 20° [water-percent] 47% [sun-wireless-outline] UV 7",
-			"[weather-rainy] Rain at 10:00"
+			"[weather-rainy] Rain from 10:00 until 11:00"
 		]);
 		subscriptions[1].callback({ forecast: hours(["rainy", 1], ["rainy", 1], ["sunny", 0]) });
 		assert.equal(rows()[2], "[weather-rainy] Rain until 10:00");
 		subscriptions[1].callback({ forecast: hours(["sunny", 0], ["rainy", 0.1], ["snowy", 0.2], ["sunny", 0]) });
-		assert.equal(rows()[2], "[weather-snowy] Light snow at 09:00");
+		assert.equal(rows()[2], "[weather-snowy] Light snow from 09:00 until 11:00");
+		const long = hours(["sunny"], ...Array(7).fill(["rainy", 1]), ["sunny"]);
+		subscriptions[1].callback({ forecast: long });
+		assert.equal(rows()[2], "[weather-rainy] Rain at 09:00", "The end of a long event is not shown");
+		subscriptions[1].callback({ forecast: long.slice(0, 7) });
+		assert.equal(rows()[2], "[weather-rainy] Rain at 09:00", "Nor an end that the forecast does not have");
 		subscriptions[1].callback({ forecast: hours(["sunny", 0]) });
 		assert.equal(rows().length, 2, "The event is hidden when nothing is coming");
 		const tomorrow = [{ datetime: "2026-12-18T04:00:00Z", condition: "lightning-rainy" }];
 		subscriptions[1].callback({ forecast: tomorrow });
 		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00");
-		subscriptions[1].callback({ forecast: [{ ...tomorrow[0], precipitation_probability: 44.6 }] });
-		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow at 04:00 · 45%");
+		tomorrow[0].precipitation_probability = 44.6;
+		tomorrow.push({ datetime: "2026-12-18T06:00:00Z", condition: "cloudy" });
+		subscriptions[1].callback({ forecast: tomorrow });
+		assert.equal(rows()[2], "[weather-lightning-rainy] Thunderstorm tomorrow from 04:00 until 06:00 · 45%");
 		card.isConnected = false;
 		card.disconnectedCallback();
 		await settle();

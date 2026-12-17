@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.13";
+const version = "4.70.0-uberflyx.14";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7020,6 +7020,8 @@ const weatherEvents = {
 // Names of the conditions that can be light, for less than 0.5 mm of precipitation per hour.
 const lightWeatherEvents = { rainy: "Light rain", "snowy-rainy": "Light sleet", snowy: "Light snow" };
 const weatherEventHorizon = 24 * 60 * 60 * 1000;
+// The end of an event is only shown with its start if the event is not longer than this.
+const weatherEventMaxSpan = 6 * 60 * 60 * 1000;
 const weatherForecastFeatures = { daily: 1, hourly: 2 };
 const uvColors = [
 	[3, "#66bb6a"],
@@ -7153,9 +7155,12 @@ function findWeatherEvent(forecast, now, precipitationUnit) {
 function describeWeatherEvent(event, now, hass) {
 	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
 	if (event.started) return event.end ? `${name} until ${formatWeatherTime(event.end, hass)}` : null;
-	const isToday = getWeatherDay(event.start, hass) === getWeatherDay(now, hass);
+	const day = getWeatherDay(event.start, hass) === getWeatherDay(now, hass) ? "" : "tomorrow ";
+	const start = formatWeatherTime(event.start, hass);
+	const isShort = event.end && event.end - event.start <= weatherEventMaxSpan;
+	const time = isShort ? `from ${start} until ${formatWeatherTime(event.end, hass)}` : `at ${start}`;
 	const probability = isNumber(event.probability) ? ` · ${Math.round(event.probability)}%` : "";
-	return `${name} ${isToday ? "at" : "tomorrow at"} ${formatWeatherTime(event.start, hass)}${probability}`;
+	return `${name} ${day}${time}${probability}`;
 }
 
 // Returns what the weather card shows, or null if the weather is not available.

@@ -98,7 +98,7 @@ cards:
 | `uv_entity` | A sensor to use for the UV index instead of the weather entity. | |
 
 The detailed card needs a weather entity with a daily forecast for the high and low, and with an hourly forecast for the next event.
-An event is shown up to 24 hours ahead, for example "Rain at 14:00" or "Thunderstorm until 17:00". Showers of less than 0.5 mm per hour are shown as "Light rain". If the forecast has a probability of precipitation, it is added to the time, for example "Rain at 14:00 · 60%". If it has a probability but no amount, rain and snow are only shown from 50 %.
+An event is shown up to 24 hours ahead, for example "Rain from 14:00 until 16:00", or "Thunderstorm until 17:00" once it has started. An event of more than six hours is shown with its start only, for example "Rain at 14:00". Showers of less than 0.5 mm per hour are shown as "Light rain". If the forecast has a probability of precipitation, it is added to the time, for example "Rain at 14:00 · 60%". If it has a probability but no amount, rain and snow are only shown from 50 %.
 At night the UV index is replaced by a sunset icon.
 
 The size of the card follows its font size:

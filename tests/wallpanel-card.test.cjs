@@ -334,25 +334,27 @@ const hours = (...entries) =>
 	}));
 
 test("the next rain or storm is found in the hourly forecast", () => {
+	const start = now - 20 * 60 * 1000;
 	assert.equal(findWeatherEvent(hours(["sunny", 0], ["cloudy", 0]), now), null);
-	assert.equal(findWeatherEvent(hours(["sunny", 0], ["rainy", 0.1]), now), null, "A light shower is ignored");
-	assert.deepEqual(
-		findWeatherEvent(hours(["sunny", 0], ["rainy", 0.1], ["rainy", 0.6], ["rainy", 2], ["cloudy", 0]), now),
-		{
-			condition: "rainy",
-			start: now - 20 * 60 * 1000 + 2 * hour,
-			started: false,
-			end: now - 20 * 60 * 1000 + 4 * hour
-		}
-	);
+	assert.deepEqual(findWeatherEvent(hours(["sunny", 0], ["rainy", 0.1], ["rainy", 0.2], ["cloudy", 0]), now), {
+		condition: "rainy",
+		light: true,
+		start: start + hour,
+		started: false,
+		end: start + 3 * hour
+	});
+	const rain = findWeatherEvent(hours(["sunny", 0], ["rainy", 0.1], ["rainy", 2], ["cloudy", 0]), now);
+	assert.equal(rain.light, false, "Rain is only light if every hour is");
+	assert.equal(rain.start, start + hour);
 	const storm = findWeatherEvent(hours(["sunny"], ["rainy", 1], ["lightning-rainy", 3], ["pouring", 9]), now);
 	assert.equal(storm.condition, "lightning-rainy", "The event is named after its most severe hour");
 	assert.equal(storm.end, undefined);
 	assert.equal(findWeatherEvent(hours(["rainy", 1], ["sunny", 0]), now).started, true);
-	assert.equal(findWeatherEvent(hours(["sunny"], ["rainy", 0.01]), now, "in"), null);
-	assert.ok(findWeatherEvent(hours(["sunny"], ["rainy", 0.05]), now, "in"));
+	assert.equal(findWeatherEvent(hours(["sunny"], ["rainy", 0.01]), now, "in").light, true);
+	assert.equal(findWeatherEvent(hours(["sunny"], ["rainy", 0.05]), now, "in").light, false);
+	assert.equal(findWeatherEvent(hours(["sunny"], ["pouring", 0.1]), now).light, false);
 	const likely = [{ datetime: new Date(now + hour).toISOString(), condition: "rainy", precipitation_probability: 70 }];
-	assert.ok(findWeatherEvent(likely, now));
+	assert.equal(findWeatherEvent(likely, now).light, false);
 	assert.equal(findWeatherEvent([{ ...likely[0], precipitation_probability: 20 }], now), null);
 	const late = [{ datetime: new Date(now + 30 * hour).toISOString(), condition: "pouring" }];
 	assert.equal(findWeatherEvent(late, now), null, "Events after more than a day are not shown");
@@ -425,7 +427,7 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 	try {
 		const forecasts = {
 			daily: [{ datetime: "2026-12-17T10:00:00Z", temperature: 30.8, templow: 19.6 }],
-			hourly: hours(["sunny", 0], ["rainy", 0.1], ["rainy", 0.6], ["cloudy", 0])
+			hourly: hours(["sunny", 0], ["cloudy", 0], ["rainy", 0.6], ["cloudy", 0])
 		};
 		const { card, rows, subscriptions } = createWeatherCard({ detailed: true }, {}, forecasts);
 		assert.deepEqual(
@@ -439,6 +441,8 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 		]);
 		subscriptions[1].callback({ forecast: hours(["rainy", 1], ["rainy", 1], ["sunny", 0]) });
 		assert.equal(rows()[2], "[weather-rainy] Rain until 10:00");
+		subscriptions[1].callback({ forecast: hours(["sunny", 0], ["rainy", 0.1], ["snowy", 0.2], ["sunny", 0]) });
+		assert.equal(rows()[2], "[weather-snowy] Light snow at 09:00");
 		subscriptions[1].callback({ forecast: hours(["sunny", 0]) });
 		assert.equal(rows().length, 2, "The event is hidden when nothing is coming");
 		const tomorrow = [{ datetime: "2026-12-18T04:00:00Z", condition: "lightning-rainy" }];

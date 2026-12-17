@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.11";
+const version = "4.70.0-uberflyx.12";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7017,7 +7017,8 @@ const weatherEvents = {
 	hail: "Hail",
 	exceptional: "Severe weather"
 };
-const lightWeatherEvents = ["rainy", "snowy-rainy", "snowy"];
+// Names of the conditions that can be light, for less than 0.5 mm of precipitation per hour.
+const lightWeatherEvents = { rainy: "Light rain", "snowy-rainy": "Light sleet", snowy: "Light snow" };
 const weatherEventHorizon = 24 * 60 * 60 * 1000;
 const weatherForecastFeatures = { daily: 1, hourly: 2 };
 const uvColors = [
@@ -7108,17 +7109,20 @@ function getWeatherDay(time, hass) {
 	return new Date(time).toLocaleDateString("en-CA", getWeatherTimeOptions(hass));
 }
 
-// Light rain or snow is not worth an announcement. Without an amount the probability decides.
-function isWeatherEvent(entry, precipitationUnit) {
+// Unlikely rain or snow is not worth an announcement, if the forecast only has a probability.
+function isWeatherEvent(entry) {
 	if (!weatherEvents[entry.condition]) return false;
-	if (!lightWeatherEvents.includes(entry.condition)) return true;
-	if (isNumber(entry.precipitation)) return entry.precipitation >= (precipitationUnit === "in" ? 0.02 : 0.5);
-	if (isNumber(entry.precipitation_probability)) return entry.precipitation_probability >= 50;
-	return true;
+	const hasProbability = !isNumber(entry.precipitation) && isNumber(entry.precipitation_probability);
+	return !lightWeatherEvents[entry.condition] || !hasProbability || entry.precipitation_probability >= 50;
+}
+
+function isLightWeatherEvent(entry, precipitationUnit) {
+	const isLight = isNumber(entry.precipitation) && entry.precipitation < (precipitationUnit === "in" ? 0.02 : 0.5);
+	return isLight && Boolean(lightWeatherEvents[entry.condition]);
 }
 
 // Returns the next rain, snow or storm of an hourly forecast, named after its most severe hour.
-// The end is not set if the forecast ends before the event does.
+// It is light if every hour is. The end is not set if the forecast ends before the event does.
 function findWeatherEvent(forecast, now, precipitationUnit) {
 	const severity = Object.keys(weatherEvents);
 	const hour = 60 * 60 * 1000;
@@ -7126,21 +7130,23 @@ function findWeatherEvent(forecast, now, precipitationUnit) {
 	for (const entry of forecast || []) {
 		const time = Date.parse(entry.datetime);
 		if (isNaN(time) || time + hour <= now) continue;
-		const isEvent = isWeatherEvent(entry, precipitationUnit);
+		const isEvent = isWeatherEvent(entry);
+		const isLight = isLightWeatherEvent(entry, precipitationUnit);
 		if (!event) {
 			if (time > now + weatherEventHorizon) break;
-			if (isEvent) event = { condition: entry.condition, start: time, started: time <= now };
+			if (isEvent) event = { condition: entry.condition, light: isLight, start: time, started: time <= now };
 		} else if (!isEvent) {
 			return { ...event, end: time };
-		} else if (severity.indexOf(entry.condition) > severity.indexOf(event.condition)) {
-			event.condition = entry.condition;
+		} else {
+			if (severity.indexOf(entry.condition) > severity.indexOf(event.condition)) event.condition = entry.condition;
+			event.light = event.light && isLight;
 		}
 	}
 	return event;
 }
 
 function describeWeatherEvent(event, now, hass) {
-	const name = weatherEvents[event.condition];
+	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
 	if (event.started) return event.end ? `${name} until ${formatWeatherTime(event.end, hass)}` : null;
 	const isToday = getWeatherDay(event.start, hass) === getWeatherDay(now, hass);
 	return `${name} ${isToday ? "at" : "tomorrow at"} ${formatWeatherTime(event.start, hass)}`;

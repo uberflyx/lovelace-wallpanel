@@ -38,7 +38,7 @@ const panelLovelace = document.createElement("ha-panel-lovelace");
 main.attachShadow({ mode: "open" }).appendChild(panelLovelace);
 const dashboard = { wallpanel: Object.assign({
   enabled: true, show_images: false, idle_time: 0, wait_for_browser_mod_time: 0, alert_errors: false,
-  control_reactivation_time: 0, fade_out_time_interaction: 0, screensaver_buttons: [],
+  control_reactivation_time: 0, fade_out_time_interaction: 0, screensaver_buttons: [], black_screen_at_night: false,
   screensaver_entity: "input_boolean.screensaver"
 }, ${JSON.stringify(wallpanelConfig)}) };
 panelLovelace.lovelace = { config: dashboard, rawConfig: dashboard };
@@ -196,6 +196,43 @@ test("only the correct PIN ends a locked screensaver", { skip }, () => {
   await wait(50);
   tapAt(innerWidth / 2, innerHeight / 2);
   check(dashboardClicks === 1, "The dashboard works after unlocking");
+`
+	]);
+});
+
+test("at night the first tap shows the idle screen and the next one the PIN pad", { skip }, () => {
+	const time = (offset) => {
+		const date = new Date(Date.now() + offset);
+		return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+	};
+	runPhases([
+		{
+			pin: "0482",
+			idle_time: 2,
+			fade_in_time: 0,
+			black_screen_at_night: true,
+			black_screen_from: time(-3600000),
+			black_screen_until: time(3600000)
+		},
+		`
+  const black = () => getComputedStyle(wallpanel.screensaverOverlay).backgroundColor === "rgb(0, 0, 0)";
+  await wallpanel.startScreensaver();
+  check(locked() && black(), "At night the idle screen starts black");
+  tapScreen();
+  check(locked() && !black() && !wallpanel.pinPadVisible(), "The first tap shows the idle screen");
+  await wait(600);
+  tapScreen();
+  check(locked() && wallpanel.pinPadVisible(), "The next tap shows the PIN pad");
+  tapKey("Escape");
+  await wait(2500);
+  wallpanel.updateScreensaver();
+  check(locked() && black(), "Without input the screen turns black again");
+  tapScreen();
+  await wait(600);
+  tapScreen();
+  enter("0482");
+  check(!wallpanel.screensaverRunning(), "The PIN unlocks");
+  check(dashboardClicks === 0, "No tap reaches the dashboard");
 `
 	]);
 });

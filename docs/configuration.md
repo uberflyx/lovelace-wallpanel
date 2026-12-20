@@ -33,6 +33,9 @@ You can set the following configuration parameters for every individual Home Ass
 | display_time                     | Duration in seconds after which the next screensaver image will be shown.                              | 15.0      |
 | keep_screen_on_time              | Time in seconds for how long to prevent screen to dimm or lock (0 = disabled).                         | 0         |
 | black_screen_after_time          | Time in seconds after which the screensaver will show just a black screen (0 = disabled).              | 0         |
+| black_screen_at_night            | Show a black screen at night instead of the screensaver. The first touch shows the screensaver again. See [Black screen at night](screensaver.md#black-screen-at-night). | true |
+| black_screen_from                | Time at which the black screen at night starts, for example `'22:00'`. | 22:00 |
+| black_screen_until               | Time at which the black screen at night ends. | 06:00 |
 | control_reactivation_time        | Time in seconds for which interaction with the dashboard is disabled after the screensaver is stopped. | 1.0       |
 | close_more_info_dialog_time      | Automatically close more-info dialogs after the specified number of seconds (0 = disabled).            | 0         |
 | stop_screensaver_on_mouse_move   | Stop screensaver on mouse movement?                                                                    | true      |
@@ -189,7 +192,7 @@ wallpanel:
 The most common options can also be edited in the Home Assistant interface:
 
 1. Edit the dashboard and add the card "WallPanel".
-2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock), the background and the [weather](info-box.md#weather-card) in the card editor.
+2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock), the background, the [weather](info-box.md#weather-card) with its rain nowcast and the [black screen at night](screensaver.md#black-screen-at-night) in the card editor.
 
 The options of the card apply to the whole dashboard, so one card per dashboard is enough. They override the options in the `wallpanel` section of the dashboard configuration.
 

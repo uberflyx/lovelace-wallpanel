@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.26";
+const version = "4.70.0-uberflyx.27";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -41,6 +41,9 @@ const defaultConfig = {
 	display_time: 15.0,
 	keep_screen_on_time: 0,
 	black_screen_after_time: 0,
+	black_screen_at_night: true,
+	black_screen_from: "22:00",
+	black_screen_until: "06:00",
 	control_reactivation_time: 1.0,
 	disable_context_menu: false,
 	screensaver_start_navigation_path: "",
@@ -375,6 +378,7 @@ function isBottomCardActive(cardConfig, hass) {
 let dashboardConfig = {};
 let config = {};
 let configuredPin = "";
+let blackScreenHours = null;
 let currentLocation = null;
 let idleReturn = null;
 let previousPage = null;
@@ -1385,6 +1389,32 @@ function parsePin(pin) {
 	return "";
 }
 
+// Returns the black screen hours as minutes after midnight, or null if they are not usable.
+// Times such as "22:00" and "22:00:00" are accepted, the hours may span midnight.
+function parseBlackScreenHours(from, until) {
+	const minutes = (time) => {
+		const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(time ?? "").trim());
+		if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return null;
+		return Number(match[1]) * 60 + Number(match[2]);
+	};
+	const hours = { from: minutes(from), until: minutes(until) };
+	if (hours.from === null || hours.until === null) {
+		logger.error(
+			"The configuration options 'black_screen_from' and 'black_screen_until' must be times such as \"22:00\", the black screen at night is disabled"
+		);
+		return null;
+	}
+	return hours.from === hours.until ? null : hours;
+}
+
+function isWithinHours(date, hours) {
+	if (!hours) return false;
+	const minutes = date.getHours() * 60 + date.getMinutes();
+	return hours.from < hours.until
+		? minutes >= hours.from && minutes < hours.until
+		: minutes >= hours.from || minutes < hours.until;
+}
+
 // Copy of a configuration that is safe to log.
 function redactPins(value) {
 	return JSON.parse(JSON.stringify(value, (key, item) => (key === "pin" && item ? "***" : item)));
@@ -1505,6 +1535,10 @@ function updateConfig() {
 	// Keep the PIN out of the config object, which is shown in debug mode.
 	configuredPin = config.enabled ? parsePin(config.pin) : "";
 	config.pin = configuredPin ? "***" : "";
+	blackScreenHours =
+		config.enabled && config.black_screen_at_night
+			? parseBlackScreenHours(config.black_screen_from, config.black_screen_until)
+			: null;
 
 	if (config.content_interaction) {
 		config.stop_screensaver_on_mouse_move = false;
@@ -1939,6 +1973,10 @@ function initWallpanel() {
 			this.pinEntry = "";
 			this.pinPadTimeout = null;
 			this.pinRetryTimer = null;
+			this.screenBlack = false;
+			this.nightBlack = false;
+			this.blackScreenWoken = false;
+			this.blackScreenWokenAt = 0;
 
 			this.screenWakeLock = new ScreenWakeLock();
 			this.cameraMotionDetection = new CameraMotionDetection();
@@ -2351,10 +2389,11 @@ function initWallpanel() {
 			this.screensaverOverlay.style.width = "100%";
 			this.screensaverOverlay.style.height = "100%";
 			this.screensaverOverlay.style.background = "#00000000";
+			this.screenBlack = false;
 		}
 
 		updateStyle() {
-			this.screensaverOverlay.style.background = "#00000000";
+			this.updateBlackScreen(Date.now(), false);
 			this.debugBox.style.visibility = config.debug ? "inherit" : "hidden";
 			//this.screensaverContainer.style.transition = `opacity ${Math.round(config.fade_in_time*1000)}ms ease-in-out`;
 			this.style.transition =
@@ -5767,6 +5806,7 @@ function initWallpanel() {
 				this.afterFadeoutTimer = null;
 			}
 			this.mediaLoadRetryAt = 0;
+			this.blackScreenWoken = false;
 			this.screensaverStartedAt = Date.now();
 			const screensaverSessionId = ++this.screensaverSessionId;
 			this.screensaverStoppedAt = null;
@@ -5944,6 +5984,43 @@ function initWallpanel() {
 			setTimeout(this.setScreensaverEntityState.bind(this), 25);
 		}
 
+		// Shows a black screen after black_screen_after_time and at night. At night a touch
+		// shows the idle screen again until there was no input for idle_time.
+		// Returns true while the screen is black.
+		updateBlackScreen(now, fade = true) {
+			const running = this.screensaverRunning();
+			const afterTime =
+				running &&
+				config.black_screen_after_time > 0 &&
+				now - this.screensaverStartedAt >= config.black_screen_after_time * 1000;
+			let night = running && !afterTime && isWithinHours(new Date(now), blackScreenHours);
+			if (night && this.blackScreenWoken) {
+				const awakeTime = (config.idle_time > 0 ? config.idle_time : 15) * 1000;
+				if (this.pinPadVisible() || now - this.idleSince < awakeTime) {
+					night = false;
+				} else {
+					this.blackScreenWoken = false;
+				}
+			}
+			this.nightBlack = night;
+			const black = afterTime || night;
+			if (black !== this.screenBlack) {
+				logger.debug(black ? "Setting screen to black" : "Removing black screen");
+				this.screenBlack = black;
+				const time = fade ? (black ? config.fade_in_time : config.fade_out_time_interaction) : 0;
+				this.screensaverOverlay.style.transition =
+					time > 0 ? `background ${Math.round(time * 1000)}ms ease-in-out` : "";
+				this.screensaverOverlay.style.background = black ? "#000000" : "#00000000";
+			}
+			return black;
+		}
+
+		wakeFromBlackScreen(now) {
+			this.blackScreenWoken = true;
+			this.blackScreenWokenAt = now;
+			this.updateBlackScreen(now);
+		}
+
 		updateScreensaver() {
 			const currentDate = new Date();
 			const now = currentDate.getTime();
@@ -5973,12 +6050,8 @@ function initWallpanel() {
 				}
 			}
 
-			if (
-				config.black_screen_after_time > 0 &&
-				now - this.screensaverStartedAt >= config.black_screen_after_time * 1000
-			) {
-				logger.debug("Setting screen to black");
-				this.screensaverOverlay.style.background = "#000000";
+			if (this.updateBlackScreen(now)) {
+				// Media is not changed behind the black screen.
 			} else if (config.show_images) {
 				let displayTimeElapsed;
 				if (config.media_order == "random_but_synced") {
@@ -6264,6 +6337,15 @@ function initWallpanel() {
 				evt.preventDefault();
 				evt.stopImmediatePropagation();
 				this.blockEventsUntil = now + 1000;
+				return;
+			}
+
+			// At night the first input only brings back the idle screen. Inputs that
+			// belong to the same touch, such as its compatibility click, are ignored.
+			if (this.nightBlack || now - this.blackScreenWokenAt < 500) {
+				if (isClick) evt.preventDefault();
+				evt.stopImmediatePropagation();
+				if (this.nightBlack) this.wakeFromBlackScreen(now);
 				return;
 			}
 
@@ -7093,8 +7175,8 @@ const weatherEventHorizon = 24 * 60 * 60 * 1000;
 // The end of an event is only shown with its start if the event is not longer than this.
 const weatherEventMaxSpan = 6 * 60 * 60 * 1000;
 const weatherForecastFeatures = { daily: 1, hourly: 2 };
-// Precipitation of a nowcast is ignored below this probability in percent.
-const nowcastMinProbability = 30;
+// Precipitation is not announced below this probability in percent.
+const minPrecipitationProbability = 30;
 // Erythemal UV dose in J/m² after which unprotected skin of the Fitzpatrick types I to VI burns.
 const burnDoses = [200, 250, 350, 450, 600, 1000];
 // A UV index of 1 is an erythemal irradiance of 0.025 W/m².
@@ -7224,16 +7306,20 @@ function getBurnMinutes(uvIndex, skinType) {
 	return dose && uvIndex > 0 ? dose / (uvIndex * uvIndexIrradiance * 60) : null;
 }
 
-// Unlikely rain or snow is not worth an announcement, if the forecast only has a probability.
-function isWeatherEvent(entry) {
-	if (!weatherEvents[entry.condition]) return false;
-	const hasProbability = !isNumber(entry.precipitation) && isNumber(entry.precipitation_probability);
-	return !lightWeatherEvents[entry.condition] || !hasProbability || entry.precipitation_probability >= 50;
+// Returns the condition under which an hour of the forecast is announced, or null. Any
+// precipitation with a probability that is not negligible is announced, also in an hour with a
+// condition such as cloudy, which is then announced as rain.
+function getWeatherEventCondition(entry) {
+	const { condition, precipitation, precipitation_probability: probability } = entry;
+	if (condition === "exceptional") return condition;
+	if (isNumber(probability) && probability < minPrecipitationProbability) return null;
+	if (weatherEvents[condition]) return condition;
+	return isNumber(probability) || precipitation > 0 ? "rainy" : null;
 }
 
-function isLightWeatherEvent(entry, precipitationUnit) {
+function isLightWeatherEvent(entry, condition, precipitationUnit) {
 	const isLight = isNumber(entry.precipitation) && entry.precipitation < (precipitationUnit === "in" ? 0.02 : 0.5);
-	return isLight && Boolean(lightWeatherEvents[entry.condition]);
+	return isLight && Boolean(lightWeatherEvents[condition]);
 }
 
 // Returns the next rain, snow or storm of an hourly forecast, named after its most severe hour.
@@ -7246,16 +7332,16 @@ function findWeatherEvent(forecast, now, precipitationUnit) {
 	for (const entry of forecast || []) {
 		const time = Date.parse(entry.datetime);
 		if (isNaN(time) || time + hour <= now) continue;
-		const isEvent = isWeatherEvent(entry);
-		const isLight = isLightWeatherEvent(entry, precipitationUnit);
+		const condition = getWeatherEventCondition(entry);
+		const isLight = isLightWeatherEvent(entry, condition, precipitationUnit);
 		if (!event) {
 			if (time > now + weatherEventHorizon) break;
-			if (!isEvent) continue;
-			event = { condition: entry.condition, light: isLight, start: time, started: time <= now };
-		} else if (!isEvent) {
+			if (!condition) continue;
+			event = { condition, light: isLight, start: time, started: time <= now };
+		} else if (!condition) {
 			return { ...event, end: time };
 		} else {
-			if (severity.indexOf(entry.condition) > severity.indexOf(event.condition)) event.condition = entry.condition;
+			if (severity.indexOf(condition) > severity.indexOf(event.condition)) event.condition = condition;
 			event.light = event.light && isLight;
 		}
 		if (isNumber(entry.precipitation_probability)) {
@@ -7275,7 +7361,9 @@ function getNowcast(hass, entityId, now) {
 	return end > now ? { segments, end } : null;
 }
 
-// Returns the next precipitation of a nowcast in the same form as findWeatherEvent.
+// Returns the next precipitation of a nowcast in the same form as findWeatherEvent. Unlikely
+// precipitation is not announced, unless it is falling now. Once announced, it lasts as long as
+// the nowcast has precipitation, so that its end is not hidden by a low probability.
 function findNowcastEvent(segments, now) {
 	const conditions = { rain: "rainy", snow: "snowy", hail: "hail" };
 	const severity = Object.keys(weatherEvents);
@@ -7286,7 +7374,8 @@ function findNowcastEvent(segments, now) {
 		const probability = segment.precipitation_probability;
 		let condition = conditions[segment.precipitation_type];
 		if (condition === "rainy" && String(segment.intensity).includes("heavy")) condition = "pouring";
-		const isEvent = condition && (!isNumber(probability) || probability >= nowcastMinProbability);
+		const isLikely = !isNumber(probability) || probability >= minPrecipitationProbability;
+		const isEvent = Boolean(condition) && (Boolean(event) || start <= now || isLikely);
 		if (!event && !isEvent) continue;
 		if (!isEvent) return { ...event, end: start };
 		const isLight = segment.intensity === "light";
@@ -7301,7 +7390,7 @@ function findNowcastEvent(segments, now) {
 function describeWeatherEvent(event, now, hass, timeFormat) {
 	const formatTime = (time) => formatWeatherTime(time, hass, timeFormat);
 	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
-	if (event.started) return event.end ? `${name} until ${formatTime(event.end)}` : null;
+	if (event.started) return event.end ? `${name} until ${formatTime(event.end)}` : name;
 	const day = getWeatherDay(event.start, hass) === getWeatherDay(now, hass) ? "" : "tomorrow ";
 	const start = formatTime(event.start);
 	const isShort = event.end && event.end - event.start <= weatherEventMaxSpan;
@@ -7341,9 +7430,14 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 		const nowcast = getNowcast(hass, cardConfig.nowcast_entity, now);
 		// The nowcast is more precise than the hourly forecast, which is only used after its end
 		const later = (forecasts.hourly || []).filter((entry) => !nowcast || Date.parse(entry.datetime) >= nowcast.end);
-		const event =
-			(nowcast && findNowcastEvent(nowcast.segments, now)) ||
-			findWeatherEvent(later, now, weatherState.attributes.precipitation_unit);
+		const unit = weatherState.attributes.precipitation_unit;
+		let event = nowcast && findNowcastEvent(nowcast.segments, now);
+		if (event && !event.end) {
+			// The precipitation goes on after the nowcast, the hourly forecast tells when it ends
+			const after = findWeatherEvent(forecasts.hourly, nowcast.end, unit);
+			event.end = after?.started ? after.end : nowcast.end;
+		}
+		if (!event) event = findWeatherEvent(later, now, unit);
 		const text = event && describeWeatherEvent(event, now, hass, cardConfig.time_format);
 		// The probability is of no interest once the event has started
 		const hasProbability = text && !event.started && isNumber(event.probability);
@@ -7545,12 +7639,13 @@ class WallpanelWeatherCard extends HTMLElement {
 }
 
 // Returns the cards with the weather card changed, added at the end or removed.
-function setWeatherCard(cards, entity, detailed, skinType) {
+function setWeatherCard(cards, entity, { detailed, skinType, nowcast }) {
 	const isWeatherCard = (card) => card?.type === `custom:${weatherCardType}`;
 	const change = (card) => {
-		const changed = { ...card, entity, detailed: true, skin_type: skinType };
+		const changed = { ...card, entity, detailed: true, skin_type: skinType, nowcast_entity: nowcast };
 		if (!detailed) delete changed.detailed;
 		if (!burnDoses[Number(skinType) - 1]) delete changed.skin_type;
+		if (!nowcast) delete changed.nowcast_entity;
 		return changed;
 	};
 	if (!entity) return cards.filter((card) => !isWeatherCard(card));
@@ -7641,6 +7736,12 @@ const cardEditorFields = {
 		helper: "Adds the high and low of the day and the time of the next rain or storm.",
 		selector: { boolean: {} }
 	},
+	weather_nowcast: {
+		label: "Rain nowcast",
+		helper:
+			"Optional. A sensor with a nowcast of the next hours, which shows the next rain more precisely, for example to the quarter hour. The hourly forecast is used after its end.",
+		selector: { entity: { domain: "sensor" } }
+	},
 	weather_skin_type: {
 		label: "Time to burn",
 		helper: "Shown next to the UV index: an estimate of how long unprotected skin of this type takes to burn.",
@@ -7672,7 +7773,14 @@ const cardEditorFields = {
 				]
 			}
 		}
-	}
+	},
+	black_screen_at_night: {
+		label: "Black screen at night",
+		helper: "The first touch shows the idle screen again, the next one leaves it or asks for the PIN.",
+		selector: { boolean: {} }
+	},
+	black_screen_from: { label: "Black from", selector: { time: { no_second: true } } },
+	black_screen_until: { label: "Black until", selector: { time: { no_second: true } } }
 };
 const plainCardOptions = [
 	"enabled",
@@ -7685,7 +7793,10 @@ const plainCardOptions = [
 	"name",
 	"icon",
 	"display_time",
-	"info_shift"
+	"info_shift",
+	"black_screen_at_night",
+	"black_screen_from",
+	"black_screen_until"
 ];
 
 const builtInBottomCards = [
@@ -7747,6 +7858,7 @@ function readSettings(cardConfig) {
 		dim: dim ? Math.round(dim[1] * 100) : 0,
 		weather: weatherCard?.entity || "",
 		weather_detailed: Boolean(weatherCard?.detailed),
+		weather_nowcast: weatherCard?.nowcast_entity || "",
 		weather_skin_type: burnDoses[Number(weatherCard?.skin_type) - 1] ? String(weatherCard.skin_type) : "0",
 		bottom_card_type: options.bottom_card?.type || "none",
 		bottom_card: options.bottom_card?.type ? options.bottom_card : undefined
@@ -7794,10 +7906,11 @@ function applySettings(cardConfig, settings, previous) {
 		result.media_type = isMedia && settings.media.media_content_type?.startsWith("image") ? "image" : "auto";
 	}
 	const weather = settings.weather || "";
-	const weatherOptions = ["weather_detailed", "weather_skin_type"];
+	const weatherOptions = ["weather_detailed", "weather_nowcast", "weather_skin_type"];
 	if (weather !== previous.weather || weatherOptions.some((key) => settings[key] !== previous[key])) {
 		const { weather_detailed: detailed, weather_skin_type: skinType } = settings;
-		result.cards = setWeatherCard(result.cards || [], weather, detailed, skinType);
+		const nowcast = settings.weather_nowcast || "";
+		result.cards = setWeatherCard(result.cards || [], weather, { detailed, skinType, nowcast });
 	}
 	if (JSON.stringify(settings.bottom_card) !== JSON.stringify(previous.bottom_card)) {
 		if (settings.bottom_card?.type) result.bottom_card = settings.bottom_card;
@@ -7974,9 +8087,12 @@ class WallpanelCardEditor extends HTMLElement {
 			display_time: background === "none",
 			dim: background === "none",
 			weather_detailed: !this.settings.weather,
+			weather_nowcast: !this.settings.weather || !this.settings.weather_detailed,
 			weather_skin_type: !this.settings.weather,
 			bottom_card: !this.settings.bottom_card,
-			info_shift: Boolean(this.settings.bottom_card)
+			info_shift: Boolean(this.settings.bottom_card),
+			black_screen_from: !this.settings.black_screen_at_night,
+			black_screen_until: !this.settings.black_screen_at_night
 		};
 		this.form.hass = this.__hass;
 		this.form.schema = Object.entries(cardEditorFields)

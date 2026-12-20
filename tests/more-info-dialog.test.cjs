@@ -26,6 +26,9 @@ const makePanel = new Function(
 		${methods("getMoreInfoDialog(", "fetchAddressData(")}
 		${methods("async startScreensaver(", "// API for use with Browser Mod.")}
 		${methods("updateScreensaver(", "switchMediaDirection(")}
+		updateBlackScreen() {
+			return false;
+		}
 		${methods("handleInteractionEvent(", "\n\t}\n\n\tif (!customElements")}
 	})();`
 );

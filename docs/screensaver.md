@@ -118,6 +118,17 @@ wallpanel:
 
 Copy each old width as a percentage, for example `20` becomes `'20%'`. Keep `change_playback_direction: true` so playback continues in the direction of the last tap. If a zone was set to `0`, omit its button. Use `screensaver_buttons: []` if both zones were disabled.
 
+## Black screen at night
+Between `black_screen_from` and `black_screen_until` the screensaver fades to a black screen. By default it is black from 22:00 to 06:00. The first touch shows the screensaver again, for example the clock, and the next one leaves it or shows the [PIN pad](#pin-lock). After `idle_time` without input the screen turns black again.
+
+```yaml
+wallpanel:
+  black_screen_from: '21:30'
+  black_screen_until: '05:30'
+```
+
+Set `black_screen_at_night: false` to keep the screensaver visible at night. The times can also be set in the [card editor](configuration.md#wallpanel-card).
+
 ## PIN lock
 Set `pin` to require a PIN before the screensaver returns to the dashboard:
 

@@ -375,10 +375,27 @@ test("the next rain or storm is found in the hourly forecast", () => {
 	assert.equal(findWeatherEvent(likely, now).light, false);
 	const chances = hours(["sunny"], ["lightning-rainy", 0.1], ["rainy", 0.3], ["sunny"]).map((entry, index) => ({
 		...entry,
-		precipitation_probability: [5, 40, 45, 90][index]
+		precipitation_probability: [5, 40, 45, 10][index]
 	}));
 	assert.equal(findWeatherEvent(chances, now).probability, 45, "The probability is the highest of the event");
 	assert.equal(findWeatherEvent([{ ...likely[0], precipitation_probability: 20 }], now), null);
+	const possible = { ...likely[0], precipitation_probability: 35 };
+	assert.equal(findWeatherEvent([possible], now).condition, "rainy", "A chance of 30 % or more is shown");
+	const snow = { ...possible, condition: "snowy", precipitation_probability: 30 };
+	assert.equal(findWeatherEvent([snow], now).condition, "snowy");
+	const unlikelyStorm = { ...possible, condition: "lightning-rainy", precipitation_probability: 15 };
+	assert.equal(findWeatherEvent([unlikelyStorm], now), null, "An unlikely storm is not shown");
+	const cloudy = hours(["sunny"], ["cloudy", 0], ["cloudy", 0], ["cloudy", 0]).map((entry, index) => ({
+		...entry,
+		precipitation_probability: [5, 40, 50, 20][index]
+	}));
+	assert.deepEqual(
+		findWeatherEvent(cloudy, now),
+		{ condition: "rainy", light: true, start: start + hour, started: false, end: start + 3 * hour, probability: 50 },
+		"Cloudy hours with a chance of rain are shown as rain"
+	);
+	assert.equal(findWeatherEvent(hours(["sunny"], ["cloudy", 0.6]), now).condition, "rainy");
+	assert.equal(findWeatherEvent(hours(["sunny"], ["cloudy", 0]), now), null);
 	const late = [{ datetime: new Date(now + 30 * hour).toISOString(), condition: "pouring" }];
 	assert.equal(findWeatherEvent(late, now), null, "Events after more than a day are not shown");
 });
@@ -503,7 +520,7 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 	}
 });
 
-test("a nowcast gives the time of the next rain to the minute", () => {
+test("a nowcast gives the time of the next rain more precisely", () => {
 	const realNow = Date.now;
 	Date.now = () => now;
 	try {
@@ -536,6 +553,35 @@ test("a nowcast gives the time of the next rain to the minute", () => {
 			event([dry, segment(14, 30, "rain", 10), segment(30, 180, "none", 0)]),
 			"[weather-pouring] Heavy rain at 12:00",
 			"Unlikely rain is ignored, and the hourly forecast is used after the nowcast"
+		);
+		assert.equal(
+			event([segment(-10, 20, "rain", 15), segment(20, 50, "rain", 10), segment(50, 180, "none", 0)]),
+			"[weather-rainy] Rain until 09:10",
+			"Rain that is falling now is shown whatever its probability"
+		);
+		assert.equal(
+			event([dry, segment(14, 30, "rain", 40), segment(30, 60, "rain", 12), segment(60, 180, "none", 0)]),
+			"[weather-rainy] Rain at 08:34 \u2192 09:20 40%",
+			"The end of announced rain is not hidden by a low probability"
+		);
+		assert.equal(
+			event([dry, segment(14, 100, "rain", 70)]),
+			"[weather-rainy] Rain at 08:34 \u2192 10:00 70%",
+			"Rain that goes on after the nowcast ends when the hourly forecast is dry"
+		);
+		assert.equal(
+			event([segment(-10, 40, "rain", 70)]),
+			"[weather-rainy] Rain until 10:00",
+			"The hourly forecast tells when rain that goes on after the nowcast ends"
+		);
+		assert.equal(
+			createWeatherCard(
+				{ detailed: true, nowcast_entity: "sensor.nowcast" },
+				nowcast([segment(-10, 40, "rain", 70)]),
+				{ hourly: hours(["rainy", 2], ["rainy", 2]) }
+			).rows()[2],
+			"[weather-rainy] Rain",
+			"Rain without a known end is shown without a time"
 		);
 		assert.equal(
 			event([segment(-200, -100, "rain", 90)]),
@@ -586,7 +632,10 @@ test("one card can be shown at the bottom, which replaces the shift", () => {
 	assert.deepEqual(editor.events.at(-1).detail.config.bottom_card, flow);
 	const types = editor.form.schema.find(({ name }) => name === "bottom_card_type").selector.select.options;
 	assert.equal(types[0].value, "none");
-	assert.ok(types.some(({ value }) => value === flow.type), "The current type can always be chosen");
+	assert.ok(
+		types.some(({ value }) => value === flow.type),
+		"The current type can always be chosen"
+	);
 	change({ bottom_card_type: "none" });
 	assert.deepEqual(editor.events.at(-1).detail.config, { type, idle_time: 60 });
 });
@@ -608,4 +657,35 @@ test("the card at the bottom is hidden when it has nothing to show", () => {
 	assert.equal(isActive(door, { "binary_sensor.door": "off" }), true, "Off is a value of other entities");
 	assert.equal(isActive({ type: "energy-distribution" }, {}), true);
 	assert.equal(isActive(null, {}), false);
+});
+
+test("the black screen at night can be turned off and its hours changed", () => {
+	const { editor, change } = createEditor({ type });
+	const fields = () => editor.form.schema.map(({ name }) => name);
+	assert.ok(fields().includes("black_screen_from") && fields().includes("black_screen_until"));
+	assert.equal(editor.form.data.black_screen_from, "22:00");
+	change({ black_screen_from: "21:30:00" });
+	assert.deepEqual(editor.events.at(-1).detail.config, { type, black_screen_from: "21:30:00" });
+	change({ black_screen_at_night: false });
+	assert.ok(!fields().includes("black_screen_from") && !fields().includes("black_screen_until"));
+	assert.deepEqual(editor.events.at(-1).detail.config, {
+		type,
+		black_screen_from: "21:30:00",
+		black_screen_at_night: false
+	});
+});
+
+test("the editor shows, sets and removes the rain nowcast of the weather card", () => {
+	const weatherType = "custom:wallpanel-weather-card";
+	const card = { type: weatherType, entity: "weather.home", detailed: true, nowcast_entity: "sensor.rain_nowcast" };
+	assert.equal(readSettings({ type, cards: [card] }).weather_nowcast, "sensor.rain_nowcast");
+	let config = edit({ type, cards: [card] }, { weather_nowcast: "sensor.other" });
+	assert.deepEqual(config.cards, [{ ...card, nowcast_entity: "sensor.other" }]);
+	config = edit(config, { weather_nowcast: undefined });
+	assert.deepEqual(config.cards, [{ type: weatherType, entity: "weather.home", detailed: true }]);
+	const { editor, change } = createEditor({ type, cards: [card] });
+	const fields = () => editor.form.schema.map(({ name }) => name);
+	assert.ok(fields().includes("weather_nowcast"));
+	change({ weather_detailed: false });
+	assert.ok(!fields().includes("weather_nowcast"), "The nowcast is only used by the detailed weather");
 });

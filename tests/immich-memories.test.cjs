@@ -22,6 +22,9 @@ const makePanel = new Function(
 		${slice("\t\tclearMediaListRetry(", "\t\tresetMediaPathLists(")}
 		${slice("\t\tasync updateMediaListFromImmichAPI(", "\t\tfillPlaceholders(")}
 		${slice("\t\tupdateScreensaver(", "\t\tswitchMediaDirection(")}
+		updateBlackScreen() {
+			return false;
+		}
 	})();`
 );
 

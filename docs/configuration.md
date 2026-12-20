@@ -192,7 +192,7 @@ wallpanel:
 The most common options can also be edited in the Home Assistant interface:
 
 1. Edit the dashboard and add the card "WallPanel".
-2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock), the background, the [weather](info-box.md#weather-card) with its rain nowcast and the [black screen at night](screensaver.md#black-screen-at-night) in the card editor.
+2. Set the timeout, the users, the [PIN](screensaver.md#pin-lock), the background, the [weather](info-box.md#weather-card) with its rain nowcast, two [scene buttons](info-box.md#scene-buttons) and the [black screen at night](screensaver.md#black-screen-at-night) in the card editor.
 
 The options of the card apply to the whole dashboard, so one card per dashboard is enough. They override the options in the `wallpanel` section of the dashboard configuration.
 

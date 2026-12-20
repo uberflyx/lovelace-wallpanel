@@ -146,6 +146,29 @@ The size of the card follows its font size. A line that does not fit is made sma
 
 The card can also be used on any dashboard, and the [WallPanel card](configuration.md#wallpanel-card) can add it for you.
 
+### Scene buttons
+The card `custom:wallpanel-scene-buttons-card` shows up to two buttons that start a scene or script. On the screensaver they work without leaving it, also while it is locked with a [PIN](screensaver.md#pin-lock); every other touch still leaves the screensaver or asks for the PIN. A button briefly shows a tick when its scene or script was started.
+
+Each button can be shown always, only when it is dark or only when it is light. It is dark while `sun.sun` is below the horizon. A card without a button to show takes no space.
+
+```yaml
+wallpanel:
+  cards:
+    - type: custom:wallpanel-scene-buttons-card
+      entity_1: scene.evening
+      entity_2: script.goodnight
+      show_2: dark
+```
+
+| Option | Description | Default |
+| ------ | ----------- | ------- |
+| `entity_1`, `entity_2` | The scene or script of the first and second button. | |
+| `show_1`, `show_2` | When the button is shown: `always`, `dark` or `light`. | `always` |
+| `name_1`, `name_2` | Name of the button. | Name of the scene or script |
+| `icon_1`, `icon_2` | Icon of the button. | Icon of the scene or script |
+
+The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the clock, above the weather card.
+
 ## Views
 You can also display entire Dashboard Views in the info box.
 The [Views or Subviews](https://www.home-assistant.io/dashboards/views/) you want to use can be referenced by their `path` or `title`.

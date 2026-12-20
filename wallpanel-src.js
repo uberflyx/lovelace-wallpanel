@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.27";
+const version = "4.70.0-uberflyx.28";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -6354,6 +6354,9 @@ function initWallpanel() {
 				return;
 			}
 
+			// A scene button starts its scene without leaving the idle screen or unlocking it
+			if (evt.composedPath?.().some((element) => element.dataset?.wallpanelAction)) return;
+
 			const isKeyboardClick = evt.type === "click" && evt.detail === 0;
 			const x = isKeyboardClick ? undefined : (touch?.clientX ?? evt.clientX);
 			const y = isKeyboardClick ? undefined : (touch?.clientY ?? evt.clientY);
@@ -7653,6 +7656,229 @@ function setWeatherCard(cards, entity, { detailed, skinType, nowcast }) {
 	return cards.map((card) => (isWeatherCard(card) ? change(card) : card));
 }
 
+const sceneButtonsCardType = "wallpanel-scene-buttons-card";
+const sceneButtonCount = 2;
+const sceneButtonShowOptions = [
+	{ value: "always", label: "Always" },
+	{ value: "dark", label: "Only when it is dark" },
+	{ value: "light", label: "Only when it is light" }
+];
+// How long a button shows that its scene or script was started, in milliseconds.
+const sceneButtonFeedbackTime = 1500;
+const sceneButtonStyles = `
+	:host {
+		display: block;
+		font-size: 16px;
+	}
+	:host([hidden]) {
+		display: none;
+	}
+	.buttons {
+		display: flex;
+		justify-content: center;
+		gap: 0.75em;
+		padding: 0.25em 0;
+	}
+	button {
+		display: flex;
+		align-items: center;
+		gap: 0.4em;
+		min-width: 0;
+		padding: 0.55em 1.1em;
+		border: 0;
+		border-radius: 1.5em;
+		background: rgba(128, 128, 128, 0.2);
+		color: var(--primary-text-color);
+		font: inherit;
+		/* The idle screen ignores touches on its cards, these buttons are the exception */
+		pointer-events: auto;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition: transform 0.12s ease-out, background-color 0.2s;
+	}
+	button:active {
+		transform: scale(0.94);
+		background: rgba(128, 128, 128, 0.35);
+	}
+	button:focus-visible {
+		outline: 2px solid var(--primary-color);
+		outline-offset: 2px;
+	}
+	button ha-icon {
+		--mdc-icon-size: 1.2em;
+		transition: color 0.2s;
+	}
+	button.done ha-icon {
+		color: var(--success-color, #43a047);
+	}
+	button.failed ha-icon {
+		color: var(--error-color, #db4437);
+	}
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		button,
+		button ha-icon {
+			transition: none;
+		}
+	}
+`;
+
+// Returns the buttons to show: the chosen scenes and scripts that exist and whose time of
+// day fits. It is dark while the sun is below the horizon.
+function getSceneButtons(hass, cardConfig) {
+	const isDark = hass.states["sun.sun"]?.state === "below_horizon";
+	const buttons = [];
+	for (let i = 1; i <= sceneButtonCount; i++) {
+		const entityId = cardConfig[`entity_${i}`];
+		const state = entityId && hass.states[entityId];
+		if (!state) continue;
+		const show = cardConfig[`show_${i}`] || "always";
+		if ((show === "dark" && !isDark) || (show === "light" && isDark)) continue;
+		const defaultIcon = entityId.startsWith("script.") ? "mdi:script-text-play" : "mdi:palette";
+		buttons.push({
+			entityId,
+			name: cardConfig[`name_${i}`] || state.attributes.friendly_name || entityId,
+			icon: cardConfig[`icon_${i}`] || state.attributes.icon || defaultIcon
+		});
+	}
+	return buttons;
+}
+
+// Up to two buttons that start a scene or script. On the idle screen they can be used without
+// leaving it, also while it is locked with a PIN.
+class WallpanelSceneButtonsCard extends HTMLElement {
+	static getStubConfig(hass) {
+		const scene = Object.keys(hass.states).find((entityId) => entityId.startsWith("scene."));
+		return scene ? { entity_1: scene } : {};
+	}
+
+	static getConfigForm() {
+		const schema = [];
+		for (let i = 1; i <= sceneButtonCount; i++) {
+			schema.push({
+				type: "grid",
+				name: "",
+				schema: [
+					{ name: `entity_${i}`, selector: { entity: { domain: ["scene", "script"] } } },
+					{ name: `show_${i}`, selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } } }
+				]
+			});
+		}
+		return {
+			schema,
+			computeLabel: (field) => {
+				const [kind, number] = field.name.split("_");
+				return kind === "entity" ? `Button ${number}` : "Show it";
+			}
+		};
+	}
+
+	setConfig(cardConfig) {
+		this.cardConfig = cardConfig;
+		this.render();
+	}
+
+	set hass(hass) {
+		this._hass = hass;
+		this.render();
+	}
+
+	connectedCallback() {
+		this.render();
+	}
+
+	render() {
+		if (!this.cardConfig || !this._hass) return;
+		const buttons = getSceneButtons(this._hass, this.cardConfig);
+		// Without buttons the card takes no space, also not its container on the idle screen
+		this.hidden = !buttons.length;
+		if (this.parentElement?.classList.contains("wp-card")) {
+			this.parentElement.style.display = buttons.length ? "" : "none";
+		}
+		const rendered = JSON.stringify(buttons);
+		if (rendered === this.rendered) return;
+		this.rendered = rendered;
+		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+		const style = document.createElement("style");
+		style.textContent = sceneButtonStyles;
+		const container = document.createElement("div");
+		container.className = "buttons";
+		for (const { entityId, name, icon } of buttons) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.dataset.wallpanelAction = entityId;
+			const iconElement = document.createElement("ha-icon");
+			iconElement.setAttribute("icon", icon);
+			const label = document.createElement("span");
+			label.className = "name";
+			label.textContent = name;
+			button.append(iconElement, label);
+			button.addEventListener("click", () => this.run(button, iconElement, icon, entityId));
+			container.append(button);
+		}
+		this.shadowRoot.textContent = "";
+		this.shadowRoot.append(style, container);
+	}
+
+	run(button, iconElement, icon, entityId) {
+		const [domain] = entityId.split(".");
+		const showResult = (result) => {
+			clearTimeout(button.feedbackTimeout);
+			button.classList.remove("done", "failed");
+			button.classList.add(result);
+			iconElement.setAttribute("icon", result === "done" ? "mdi:check" : "mdi:alert-circle-outline");
+			button.feedbackTimeout = setTimeout(() => {
+				button.classList.remove(result);
+				iconElement.setAttribute("icon", icon);
+			}, sceneButtonFeedbackTime);
+		};
+		Promise.resolve(this._hass.callService(domain, "turn_on", { entity_id: entityId })).then(
+			() => showResult("done"),
+			(error) => {
+				logger.error(`Failed to start ${entityId}:`, error);
+				showResult("failed");
+			}
+		);
+	}
+
+	getCardSize() {
+		return 1;
+	}
+
+	getGridOptions() {
+		return { columns: 12, rows: 1, min_columns: 6 };
+	}
+}
+
+// Returns the cards with the scene buttons changed, added before the weather card (below the
+// clock) or removed when no scene is chosen.
+function setSceneButtonsCard(cards, buttons) {
+	const isSceneButtonsCard = (card) => card?.type === `custom:${sceneButtonsCardType}`;
+	const change = (card) => {
+		const changed = { ...card };
+		for (let i = 1; i <= sceneButtonCount; i++) {
+			const { entity, show } = buttons[i - 1] || {};
+			if (entity) {
+				changed[`entity_${i}`] = entity;
+				changed[`show_${i}`] = show || "always";
+				if (changed[`show_${i}`] === "always") delete changed[`show_${i}`];
+			} else {
+				for (const key of ["entity", "show", "name", "icon"]) delete changed[`${key}_${i}`];
+			}
+		}
+		return changed;
+	};
+	if (!buttons.some(({ entity }) => entity)) return cards.filter((card) => !isSceneButtonsCard(card));
+	if (cards.some(isSceneButtonsCard)) return cards.map((card) => (isSceneButtonsCard(card) ? change(card) : card));
+	const weatherIndex = cards.findIndex((card) => card?.type === `custom:${weatherCardType}`);
+	const index = weatherIndex >= 0 ? weatherIndex : cards.length;
+	return [...cards.slice(0, index), change({ type: `custom:${sceneButtonsCardType}` }), ...cards.slice(index)];
+}
+
 // Options of the WallPanel card that are not options of the dashboard configuration.
 const defaultCardOptions = {
 	only_visible_while_editing: true,
@@ -7747,6 +7973,25 @@ const cardEditorFields = {
 		helper: "Shown next to the UV index: an estimate of how long unprotected skin of this type takes to burn.",
 		required: true,
 		selector: { select: { mode: "dropdown", options: skinTypeOptions } }
+	},
+	scene_1: {
+		label: "First button below the clock",
+		helper: "A scene or script that can be started from the idle screen, also while it is locked.",
+		selector: { entity: { domain: ["scene", "script"] } }
+	},
+	scene_1_show: {
+		label: "Show the first button",
+		required: true,
+		selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } }
+	},
+	scene_2: {
+		label: "Second button below the clock",
+		selector: { entity: { domain: ["scene", "script"] } }
+	},
+	scene_2_show: {
+		label: "Show the second button",
+		required: true,
+		selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } }
 	},
 	bottom_card_type: {
 		label: "Card at the bottom",
@@ -7844,6 +8089,8 @@ function readSettings(cardConfig) {
 	const overlay = options.style["wallpanel-screensaver-image-overlay"]?.background;
 	const dim = /^rgba\(0, 0, 0, (0(?:\.\d+)?)\)$/.exec(overlay);
 	const weatherCard = (options.cards || []).find((card) => card?.type === `custom:${weatherCardType}`);
+	const sceneCard = (options.cards || []).find((card) => card?.type === `custom:${sceneButtonsCardType}`) || {};
+	const showValues = sceneButtonShowOptions.map(({ value }) => value);
 	const settings = {
 		pin: String(options.pin ?? ""),
 		background: !options.show_images || !imageUrl ? "none" : isMedia ? "media" : "url",
@@ -7860,6 +8107,10 @@ function readSettings(cardConfig) {
 		weather_detailed: Boolean(weatherCard?.detailed),
 		weather_nowcast: weatherCard?.nowcast_entity || "",
 		weather_skin_type: burnDoses[Number(weatherCard?.skin_type) - 1] ? String(weatherCard.skin_type) : "0",
+		scene_1: sceneCard.entity_1 || "",
+		scene_1_show: showValues.includes(sceneCard.show_1) ? sceneCard.show_1 : "always",
+		scene_2: sceneCard.entity_2 || "",
+		scene_2_show: showValues.includes(sceneCard.show_2) ? sceneCard.show_2 : "always",
 		bottom_card_type: options.bottom_card?.type || "none",
 		bottom_card: options.bottom_card?.type ? options.bottom_card : undefined
 	};
@@ -7911,6 +8162,13 @@ function applySettings(cardConfig, settings, previous) {
 		const { weather_detailed: detailed, weather_skin_type: skinType } = settings;
 		const nowcast = settings.weather_nowcast || "";
 		result.cards = setWeatherCard(result.cards || [], weather, { detailed, skinType, nowcast });
+	}
+	const sceneOptions = ["scene_1", "scene_1_show", "scene_2", "scene_2_show"];
+	if (sceneOptions.some((key) => (settings[key] || "") !== (previous[key] || ""))) {
+		result.cards = setSceneButtonsCard(result.cards || [], [
+			{ entity: settings.scene_1, show: settings.scene_1_show },
+			{ entity: settings.scene_2, show: settings.scene_2_show }
+		]);
 	}
 	if (JSON.stringify(settings.bottom_card) !== JSON.stringify(previous.bottom_card)) {
 		if (settings.bottom_card?.type) result.bottom_card = settings.bottom_card;
@@ -8089,6 +8347,8 @@ class WallpanelCardEditor extends HTMLElement {
 			weather_detailed: !this.settings.weather,
 			weather_nowcast: !this.settings.weather || !this.settings.weather_detailed,
 			weather_skin_type: !this.settings.weather,
+			scene_1_show: !this.settings.scene_1,
+			scene_2_show: !this.settings.scene_2,
 			bottom_card: !this.settings.bottom_card,
 			info_shift: Boolean(this.settings.bottom_card),
 			black_screen_from: !this.settings.black_screen_at_night,
@@ -8142,6 +8402,15 @@ if (!customElements.get(wallpanelCardType)) {
 		name: "WallPanel",
 		description: "Idle screen with an optional PIN for wall panels",
 		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/"
+	});
+}
+if (!customElements.get(sceneButtonsCardType)) {
+	customElements.define(sceneButtonsCardType, WallpanelSceneButtonsCard);
+	window.customCards.push({
+		type: sceneButtonsCardType,
+		name: "WallPanel Scene Buttons",
+		description: "Up to two buttons that start a scene or script, also from a locked idle screen",
+		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
 	});
 }
 if (!customElements.get(weatherCardType)) {

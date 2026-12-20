@@ -237,6 +237,27 @@ test("at night the first tap shows the idle screen and the next one the PIN pad"
 	]);
 });
 
+test("a scene button works on a locked idle screen without unlocking it", { skip }, () => {
+	runPhases([
+		{ pin: "0482" },
+		`
+  await wallpanel.startScreensaver();
+  let started = 0;
+  const button = document.createElement("button");
+  button.dataset.wallpanelAction = "scene.evening";
+  button.style.cssText = "position: fixed; left: 40px; top: 40px; width: 120px; height: 50px; pointer-events: auto; z-index: 5";
+  button.addEventListener("click", () => started++);
+  wallpanel.infoBoxContent.appendChild(button);
+  tapAt(100, 65);
+  check(started === 1, "The tap reaches the scene button");
+  check(locked() && !wallpanel.pinPadVisible(), "The idle screen stays locked and the PIN pad hidden");
+  tapScreen();
+  check(started === 1 && wallpanel.pinPadVisible(), "A tap elsewhere still asks for the PIN");
+  check(dashboardClicks === 0, "No tap reaches the dashboard");
+`
+	]);
+});
+
 test("the PIN pad and the screensaver fade in and out", { skip }, () => {
 	runPhases([
 		{ pin: "0482", fade_in_time: 0, fade_out_time_interaction: 1 },

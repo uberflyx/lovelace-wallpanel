@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.28";
+const version = "4.70.0-uberflyx.29";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -373,6 +373,18 @@ function isBottomCardActive(cardConfig, hass) {
 			return Number(state) !== 0;
 		})
 	);
+}
+
+// Space in pixels that is kept free between the info box and the card at the bottom.
+const bottomCardMargin = 10;
+// The card at the bottom is never made smaller than this, so it stays readable.
+const bottomCardMinScale = 0.4;
+
+// Returns how much the card at the bottom is scaled down to fit in the free height. It is never
+// scaled up, and a card that has not been laid out yet is left as it is.
+function getBottomCardScale(freeHeight, cardHeight) {
+	if (!(cardHeight > 0) || cardHeight <= freeHeight) return 1;
+	return Math.max(bottomCardMinScale, Math.floor((Math.max(freeHeight, 0) / cardHeight) * 1000) / 1000);
 }
 
 let dashboardConfig = {};
@@ -1967,6 +1979,7 @@ function initWallpanel() {
 			this.timerInterval = null;
 			this.windowEventHandlers = [];
 			this.infoBoxResizeObserver = null;
+			this.bottomCardResizeObserver = null;
 			this.pinLock = null;
 			this.pinLockRestored = false;
 			this.ignoreMouseMoveUntil = 0;
@@ -2380,6 +2393,7 @@ function initWallpanel() {
 			this.bottomCardContainer.style.left = "0";
 			this.bottomCardContainer.style.right = "0";
 			this.bottomCardContainer.style.pointerEvents = config.content_interaction ? "auto" : "none";
+			this.fitBottomCard();
 
 			this.screensaverOverlay.removeAttribute("style");
 			this.screensaverOverlay.style.position = "absolute";
@@ -2461,6 +2475,26 @@ function initWallpanel() {
 			}
 			// The info box makes room for the card at the bottom, also if it is centred by a style
 			if (hasBottomCard) this.infoBoxPosX.style.alignItems = "flex-start";
+			this.fitBottomCard();
+		}
+
+		// Shrinks the card at the bottom to fit between the info box and the bottom of the screen.
+		// Its height is measured without the scale (offsetHeight ignores transforms), and scaling
+		// from the bottom edge keeps that edge in place, so fitting again gives the same result.
+		fitBottomCard() {
+			const container = this.bottomCardContainer;
+			if (!container) return;
+			let scale = 1;
+			if (this.bottomCardActive && container.style.display !== "none") {
+				const freeHeight =
+					container.getBoundingClientRect().bottom - this.infoBox.getBoundingClientRect().bottom - bottomCardMargin;
+				scale = getBottomCardScale(freeHeight, container.offsetHeight);
+			}
+			const transform = scale < 1 ? `scale(${scale})` : "";
+			if (container.style.transform === transform) return;
+			if (scale < 1) logger.debug(`Scaling the card at the bottom to ${scale} to fit`);
+			container.style.transformOrigin = "bottom center";
+			container.style.transform = transform;
 		}
 
 		updateShadowStyle() {
@@ -2886,6 +2920,7 @@ function initWallpanel() {
 			cardElement.hass = this.hass;
 			this.__cards.push(cardElement);
 			this.bottomCardContainer.append(cardElement);
+			this.fitBottomCard();
 		}
 
 		setDisplayTime() {
@@ -3421,6 +3456,7 @@ function initWallpanel() {
 						wp.updateShadowStyle();
 						wp.setMediaDimensions();
 					}
+					wp.fitBottomCard();
 				} catch (error) {
 					logger.error(error.stack);
 				}
@@ -3448,6 +3484,11 @@ function initWallpanel() {
 					}
 				});
 				this.infoBoxResizeObserver.observe(this.infoBoxContent);
+				// The card at the bottom is fitted again when it, the info box or the screen changes size
+				this.bottomCardResizeObserver = new ResizeObserver(() => this.fitBottomCard());
+				for (const element of [this.bottomCardContainer, this.infoBox, this.infoContainer]) {
+					this.bottomCardResizeObserver.observe(element);
+				}
 			}
 
 			// Correct possibly incorrect entity state
@@ -3478,6 +3519,10 @@ function initWallpanel() {
 			if (this.infoBoxResizeObserver) {
 				this.infoBoxResizeObserver.disconnect();
 				this.infoBoxResizeObserver = null;
+			}
+			if (this.bottomCardResizeObserver) {
+				this.bottomCardResizeObserver.disconnect();
+				this.bottomCardResizeObserver = null;
 			}
 		}
 
@@ -7676,53 +7721,114 @@ const sceneButtonStyles = `
 	.buttons {
 		display: flex;
 		justify-content: center;
-		gap: 0.75em;
-		padding: 0.25em 0;
+		gap: 0.9em;
+		padding: 0.3em 0;
 	}
+	/* Square tiles, readable over a black screen and over photos. The wall panels are slow, so
+	   there is no blur or shadow, and only transform and opacity are animated. */
 	button {
+		position: relative;
 		display: flex;
+		flex-direction: column;
 		align-items: center;
-		gap: 0.4em;
+		justify-content: center;
+		gap: 0.35em;
+		box-sizing: border-box;
+		width: 5.25em;
+		height: 5.25em;
 		min-width: 0;
-		padding: 0.55em 1.1em;
-		border: 0;
-		border-radius: 1.5em;
-		background: rgba(128, 128, 128, 0.2);
+		padding: 0.55em 0.4em 0.45em;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 1.1em;
+		background: rgba(255, 255, 255, 0.1);
 		color: var(--primary-text-color);
 		font: inherit;
 		/* The idle screen ignores touches on its cards, these buttons are the exception */
 		pointer-events: auto;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
-		transition: transform 0.12s ease-out, background-color 0.2s;
+		transition: transform 0.14s ease-out;
+	}
+	/* Layers that light up the tile when it is pressed, and tint it green or red to show that
+	   its scene was started or failed */
+	button::before,
+	button::after {
+		content: "";
+		position: absolute;
+		top: -1px;
+		right: -1px;
+		bottom: -1px;
+		left: -1px;
+		border-radius: inherit;
+		opacity: 0;
+		pointer-events: none;
+	}
+	button::before {
+		background: rgba(255, 255, 255, 0.1);
+		transition: opacity 0.12s ease-out;
+	}
+	button::after {
+		border: 1px solid transparent;
+		transition: opacity 0.4s ease-out;
 	}
 	button:active {
 		transform: scale(0.94);
-		background: rgba(128, 128, 128, 0.35);
+		transition-duration: 0.08s;
+	}
+	button:active::before {
+		opacity: 1;
+		transition-duration: 0.05s;
+	}
+	button.done::after,
+	button.failed::after {
+		opacity: 1;
+		transition-duration: 0.15s;
+	}
+	button.done::after {
+		border-color: rgba(102, 187, 106, 0.75);
+		background: rgba(67, 160, 71, 0.3);
+	}
+	button.failed::after {
+		border-color: rgba(239, 112, 100, 0.75);
+		background: rgba(219, 68, 55, 0.3);
 	}
 	button:focus-visible {
 		outline: 2px solid var(--primary-color);
-		outline-offset: 2px;
+		outline-offset: 3px;
+	}
+	button ha-icon,
+	.name {
+		position: relative;
+		z-index: 1;
 	}
 	button ha-icon {
-		--mdc-icon-size: 1.2em;
-		transition: color 0.2s;
+		--mdc-icon-size: 2em;
+		display: flex;
 	}
 	button.done ha-icon {
-		color: var(--success-color, #43a047);
+		color: var(--success-color, #66bb6a);
 	}
 	button.failed ha-icon {
-		color: var(--error-color, #db4437);
+		color: var(--error-color, #ef7064);
 	}
 	.name {
+		max-width: 100%;
 		overflow: hidden;
+		font-size: 0.72em;
+		line-height: 1.25;
+		letter-spacing: 0.01em;
+		opacity: 0.8;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		button,
-		button ha-icon {
+		button::before,
+		button::after {
 			transition: none;
+		}
+		button:active {
+			transform: none;
 		}
 	}
 `;
@@ -7811,6 +7917,9 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 			const button = document.createElement("button");
 			button.type = "button";
 			button.dataset.wallpanelAction = entityId;
+			// The name under the icon can be cut short, the full name is read out and shown on hover
+			button.title = name;
+			button.setAttribute("aria-label", name);
 			const iconElement = document.createElement("ha-icon");
 			iconElement.setAttribute("icon", icon);
 			const label = document.createElement("span");
@@ -7846,11 +7955,11 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 	}
 
 	getCardSize() {
-		return 1;
+		return 2;
 	}
 
 	getGridOptions() {
-		return { columns: 12, rows: 1, min_columns: 6 };
+		return { columns: 12, rows: 2, min_columns: 6 };
 	}
 }
 

@@ -59,7 +59,8 @@ const {
 	extractWallpanelConfig,
 	findWeatherEvent,
 	getInfoShiftKeyframes,
-	isBottomCardActive
+	isBottomCardActive,
+	getBottomCardScale
 } = new Function(
 	"HTMLElement",
 	"document",
@@ -83,7 +84,8 @@ const {
 			extractWallpanelConfig,
 			findWeatherEvent,
 			getInfoShiftKeyframes,
-			isBottomCardActive
+			isBottomCardActive,
+			getBottomCardScale
 		};`
 )(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
 
@@ -670,6 +672,17 @@ test("the card at the bottom is hidden when it has nothing to show", () => {
 	assert.equal(isActive(null, {}), false);
 });
 
+test("the card at the bottom is shrunk to fit below the info box, but never enlarged", () => {
+	assert.equal(getBottomCardScale(300, 260), 1, "A card that fits keeps its size");
+	assert.equal(getBottomCardScale(260, 260), 1);
+	assert.equal(getBottomCardScale(195, 260), 0.75);
+	assert.equal(getBottomCardScale(100, 300), 0.4, "It is never shrunk below 40 percent of its size");
+	assert.equal(getBottomCardScale(-40, 260), 0.4, "An info box that reaches the bottom also gives the smallest size");
+	assert.equal(getBottomCardScale(200, 0), 1, "A card that has not been laid out is left as it is");
+	assert.equal(getBottomCardScale(200, undefined), 1);
+	assert.ok(getBottomCardScale(200, 300) * 300 <= 200, "The scaled card is never taller than the space");
+});
+
 test("the black screen at night can be turned off and its hours changed", () => {
 	const { editor, change } = createEditor({ type });
 	const fields = () => editor.form.schema.map(({ name }) => name);
@@ -764,6 +777,12 @@ test("a scene button starts its scene and shows that it did", async () => {
 	const [button] = buttons.children;
 	assert.equal(buttons.children.length, 1, "The second button is only shown when it is dark");
 	assert.equal(button.dataset.wallpanelAction, "scene.evening");
+	const [icon, label] = button.children;
+	assert.equal(icon.attributes.icon, "mdi:palette", "Each square shows an icon");
+	assert.equal(label.className, "name");
+	assert.equal(label.children[0], "Evening", "The name is shown under the icon");
+	assert.equal(button.title, "Evening");
+	assert.equal(button.attributes["aria-label"], "Evening", "The full name is read out");
 	button.listeners.click();
 	await settle();
 	assert.deepEqual(calls, [["scene", "turn_on", { entity_id: "scene.evening" }]]);

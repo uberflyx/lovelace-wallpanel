@@ -81,6 +81,10 @@ The info box with the clock and the other cards then starts at the top, and `inf
 The card is hidden while none of its entities has something to show: all of them are zero, unknown or unavailable, or a media player that is off or idle.
 The info box then returns to its normal position. A card without entities is always shown.
 
+When the card is taller than the space below the info box, it is shrunk to fit, keeping its proportions and its bottom edge in place.
+It is never enlarged, and never shrunk below 40% of its size, so it stays readable; with a very full info box on a short screen it can then still overlap.
+The card is shrunk with a CSS `transform`, so a `transform` set through the style of `wallpanel-screensaver-bottom-card` is replaced while it does not fit.
+
 ```yaml
 bottom_card:
   type: custom:power-flow-card-plus
@@ -147,7 +151,7 @@ The size of the card follows its font size. A line that does not fit is made sma
 The card can also be used on any dashboard, and the [WallPanel card](configuration.md#wallpanel-card) can add it for you.
 
 ### Scene buttons
-The card `custom:wallpanel-scene-buttons-card` shows up to two buttons that start a scene or script. On the screensaver they work without leaving it, also while it is locked with a [PIN](screensaver.md#pin-lock); every other touch still leaves the screensaver or asks for the PIN. A button briefly shows a tick when its scene or script was started.
+The card `custom:wallpanel-scene-buttons-card` shows up to two buttons that start a scene or script. On the screensaver they work without leaving it, also while it is locked with a [PIN](screensaver.md#pin-lock); every other touch still leaves the screensaver or asks for the PIN. Each button is a square tile with the icon and, below it, the name. A button briefly turns green and shows a tick when its scene or script was started, or red when it failed.
 
 Each button can be shown always, only when it is dark or only when it is light. It is dark while `sun.sun` is below the horizon. A card without a button to show takes no space.
 

@@ -60,7 +60,8 @@ const {
 	findWeatherEvent,
 	getInfoShiftKeyframes,
 	isBottomCardActive,
-	getBottomCardScale
+	getBottomCardScale,
+	isBottomSceneButtonsCard
 } = new Function(
 	"HTMLElement",
 	"document",
@@ -85,7 +86,8 @@ const {
 			findWeatherEvent,
 			getInfoShiftKeyframes,
 			isBottomCardActive,
-			getBottomCardScale
+			getBottomCardScale,
+			isBottomSceneButtonsCard
 		};`
 )(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
 
@@ -758,6 +760,34 @@ test("the editor puts the scene buttons below the clock, above the weather", () 
 	assert.ok(fields().includes("scene_1") && !fields().includes("scene_1_show"));
 	change({ scene_1: "scene.evening" });
 	assert.ok(fields().includes("scene_1_show"));
+});
+
+test("the scene buttons can sit against the bottom of the screen", () => {
+	const sceneType = "custom:wallpanel-scene-buttons-card";
+	const clock = { type: "custom:clock-card" };
+	let config = edit({ type, cards: [clock] }, { scene_1: "scene.evening" });
+	assert.equal(readSettings(config).scene_position, "clock", "Below the clock is the default");
+	assert.deepEqual(config.cards[1], { type: sceneType, entity_1: "scene.evening" });
+	config = edit(config, { scene_position: "bottom" });
+	assert.deepEqual(config.cards[1], { type: sceneType, entity_1: "scene.evening", position: "bottom" });
+	assert.equal(readSettings(config).scene_position, "bottom");
+	config = edit(config, { scene_2: "scene.goodnight" });
+	assert.equal(config.cards[1].position, "bottom", "Changing a button keeps the position");
+	config = edit(config, { scene_position: "clock" });
+	assert.equal("position" in config.cards[1], false, "The default is not stored");
+	assert.equal(isBottomSceneButtonsCard({ type: sceneType, position: "bottom" }), true);
+	assert.equal(isBottomSceneButtonsCard({ type: sceneType }), false, "The idle screen keeps it in the info box");
+	assert.equal(isBottomSceneButtonsCard({ type: "tile", position: "bottom" }), false);
+	const { editor, change } = createEditor({ type });
+	const fields = () => editor.form.schema.map(({ name }) => name);
+	assert.ok(!fields().includes("scene_position"), "The position is hidden without scenes");
+	change({ scene_2: "scene.goodnight" });
+	assert.ok(fields().includes("scene_position"));
+	const form = WallpanelSceneButtonsCard.getConfigForm();
+	const position = form.schema.find(({ name }) => name === "position");
+	assert.deepEqual(position.selector.select.options.map(({ value }) => value), ["clock", "bottom"]);
+	assert.equal(form.computeLabel(position), "Position on the idle screen");
+	assert.equal(form.computeLabel({ name: "entity_2" }), "Button 2");
 });
 
 test("a scene button starts its scene and shows that it did", async () => {

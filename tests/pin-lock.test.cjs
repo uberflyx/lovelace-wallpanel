@@ -258,6 +258,67 @@ test("a scene button works on a locked idle screen without unlocking it", { skip
 	]);
 });
 
+test("scene buttons at the bottom of the screen work on a locked idle screen", { skip }, () => {
+	const time = (offset) => {
+		const date = new Date(Date.now() + offset);
+		return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+	};
+	const cards = [{ type: "custom:wallpanel-scene-buttons-card", entity_1: "scene.evening", position: "bottom" }];
+	// The cards of the idle screen are made by Home Assistant, here the scene buttons are made directly
+	const setUp = `
+  wallpanel._createCardElement = (cardConfig) => {
+    const element = document.createElement(cardConfig.type.replace("custom:", ""));
+    element.setConfig(cardConfig);
+    return element;
+  };
+  ha.hass.states["scene.evening"] = { state: "x", attributes: { friendly_name: "Evening" } };
+  await wallpanel.startScreensaver();
+  const card = wallpanel.bottomButtonsBar.querySelector("wallpanel-scene-buttons-card");
+  check(card && !wallpanel.infoBoxContent.querySelector("wallpanel-scene-buttons-card"), "The buttons are not in the info box");
+  const rect = card.shadowRoot.querySelector("button").getBoundingClientRect();
+  const tapButton = () => tapAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const started = () => serviceCalls.filter((call) => call === "scene.turn_on").length;
+`;
+	runPhases(
+		[
+			{ pin: "0482", cards },
+			`${setUp}
+  check(rect.bottom < innerHeight - 8 && rect.bottom > innerHeight - 24, "The buttons sit against the bottom of the screen");
+  check(Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 2, "The buttons are centred");
+  check(wallpanel.bottomCardContainer.style.bottom === wallpanel.bottomButtonsBar.offsetHeight + "px", "A card at the bottom sits above the buttons");
+  check(wallpanel.infoBox.getBoundingClientRect().bottom < rect.top, "The info box stays clear of the buttons");
+  tapButton();
+  await wait(50);
+  check(started() === 1, "The tap reaches the scene button");
+  check(locked() && !wallpanel.pinPadVisible(), "The idle screen stays locked and the PIN pad hidden");
+  tapAt(10, rect.top + rect.height / 2);
+  check(started() === 1 && wallpanel.pinPadVisible(), "A tap beside the buttons still asks for the PIN");
+  check(dashboardClicks === 0, "No tap reaches the dashboard");
+`
+		],
+		[
+			{
+				pin: "0482",
+				cards,
+				idle_time: 2,
+				fade_in_time: 0,
+				black_screen_at_night: true,
+				black_screen_from: time(-3600000),
+				black_screen_until: time(3600000)
+			},
+			`${setUp}
+  tapButton();
+  await wait(50);
+  check(started() === 0 && locked() && !wallpanel.pinPadVisible(), "At night the first tap only shows the idle screen");
+  await wait(600);
+  tapButton();
+  await wait(50);
+  check(started() === 1 && locked() && !wallpanel.pinPadVisible(), "The next tap starts the scene");
+`
+		]
+	);
+});
+
 test("the PIN pad and the screensaver fade in and out", { skip }, () => {
 	runPhases([
 		{ pin: "0482", fade_in_time: 0, fade_out_time_interaction: 1 },

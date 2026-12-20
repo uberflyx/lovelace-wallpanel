@@ -155,6 +155,8 @@ The card `custom:wallpanel-scene-buttons-card` shows up to two buttons that star
 
 Each button can be shown always, only when it is dark or only when it is light. It is dark while `sun.sun` is below the horizon. A card without a button to show takes no space.
 
+With `position: bottom` the buttons sit in a row against the bottom of the idle screen instead of in the info box. The info box and the [card at the bottom](#card-at-the-bottom) then stay above the row, and touches beside the buttons work as everywhere else on the screen. The row can be styled through the element `wallpanel-screensaver-bottom-buttons`. On other dashboards the option has no effect.
+
 ```yaml
 wallpanel:
   cards:
@@ -170,8 +172,9 @@ wallpanel:
 | `show_1`, `show_2` | When the button is shown: `always`, `dark` or `light`. | `always` |
 | `name_1`, `name_2` | Name of the button. | Name of the scene or script |
 | `icon_1`, `icon_2` | Icon of the button. | Icon of the scene or script |
+| `position` | Where the buttons are on the idle screen: `clock` in the info box, below the clock, or `bottom` in a row against the bottom of the screen. | `clock` |
 
-The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the clock, above the weather card.
+The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the clock, above the weather card, and can move the buttons to the bottom of the screen.
 
 ## Views
 You can also display entire Dashboard Views in the info box.

@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.29";
+const version = "4.70.0-uberflyx.30";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -1980,6 +1980,7 @@ function initWallpanel() {
 			this.windowEventHandlers = [];
 			this.infoBoxResizeObserver = null;
 			this.bottomCardResizeObserver = null;
+			this.bottomButtonsHeight = 0;
 			this.pinLock = null;
 			this.pinLockRestored = false;
 			this.ignoreMouseMoveUntil = 0;
@@ -2393,6 +2394,18 @@ function initWallpanel() {
 			this.bottomCardContainer.style.left = "0";
 			this.bottomCardContainer.style.right = "0";
 			this.bottomCardContainer.style.pointerEvents = config.content_interaction ? "auto" : "none";
+
+			// A row of scene buttons against the bottom of the screen. The row lets touches beside
+			// the buttons through, and takes no space without buttons.
+			this.bottomButtonsBar.removeAttribute("style");
+			this.bottomButtonsBar.style.position = "absolute";
+			this.bottomButtonsBar.style.bottom = "0";
+			this.bottomButtonsBar.style.left = "0";
+			this.bottomButtonsBar.style.right = "0";
+			this.bottomButtonsBar.style.display = "flex";
+			this.bottomButtonsBar.style.justifyContent = "center";
+			this.bottomButtonsBar.style.pointerEvents = "none";
+			this.bottomButtonsHeight = 0;
 			this.fitBottomCard();
 
 			this.screensaverOverlay.removeAttribute("style");
@@ -2484,6 +2497,7 @@ function initWallpanel() {
 		fitBottomCard() {
 			const container = this.bottomCardContainer;
 			if (!container) return;
+			this.layoutBottomButtons();
 			let scale = 1;
 			if (this.bottomCardActive && container.style.display !== "none") {
 				const freeHeight =
@@ -2497,6 +2511,16 @@ function initWallpanel() {
 			container.style.transform = transform;
 		}
 
+		// Keeps the info box and the card at the bottom clear of the scene buttons at the bottom of
+		// the screen. Styles are only written when the height of the buttons changes.
+		layoutBottomButtons() {
+			const height = this.bottomButtonsBar?.offsetHeight || 0;
+			if (height === this.bottomButtonsHeight) return;
+			this.bottomButtonsHeight = height;
+			this.bottomCardContainer.style.bottom = `${height}px`;
+			this.infoBoxPosY.style.height = height ? `calc(100% - ${height}px)` : "100%";
+		}
+
 		updateShadowStyle() {
 			const computed = getComputedStyle(this.infoContainer);
 			const maxX =
@@ -2508,6 +2532,7 @@ function initWallpanel() {
 				this.infoContainer.offsetHeight -
 				parseInt(computed.paddingTop) -
 				parseInt(computed.paddingBottom) -
+				this.bottomButtonsHeight -
 				this.infoBox.offsetHeight;
 			let host = "";
 
@@ -2616,6 +2641,7 @@ function initWallpanel() {
 				this.infoContainer.offsetHeight -
 				parseInt(computed.paddingTop) -
 				parseInt(computed.paddingBottom) -
+				this.bottomButtonsHeight -
 				this.infoBox.offsetHeight;
 			const x = Math.floor(Math.random() * maxX);
 			const y = Math.floor(Math.random() * maxY);
@@ -2640,6 +2666,7 @@ function initWallpanel() {
 				? this.infoContainer.offsetHeight -
 					parseInt(computed.paddingTop) -
 					parseInt(computed.paddingBottom) -
+					this.bottomButtonsHeight -
 					this.infoBox.offsetHeight
 				: 0;
 			this.moveInfoBox(x, y, fadeDuration);
@@ -2863,12 +2890,14 @@ function initWallpanel() {
 					cardElement.hass = this.hass;
 					this.__cards.push(cardElement);
 
-					let parent = this.infoBoxContent;
+					// Scene buttons can sit in a row against the bottom of the screen instead of in the info box
+					const atBottom = isBottomSceneButtonsCard(cardConfig);
+					let parent = atBottom ? this.bottomButtonsBar : this.infoBoxContent;
 					const cardContainer = document.createElement("div");
 					cardContainer.classList.add("wp-card");
-					cardContainer.style.width = "var(--wp-card-width)";
+					cardContainer.style.width = atBottom ? "auto" : "var(--wp-card-width)";
 					cardContainer.style.padding = "var(--wp-card-padding)";
-					cardContainer.style.margin = "var(--wp-card-margin)";
+					cardContainer.style.margin = atBottom ? "6px 0 9px" : "var(--wp-card-margin)";
 					cardContainer.style.backdropFilter = "var(--wp-card-backdrop-filter)";
 
 					if (config.content_interaction) {
@@ -2893,6 +2922,8 @@ function initWallpanel() {
 			}
 
 			this.createBottomCard();
+			// Makes room for scene buttons at the bottom, also without a card at the bottom
+			this.fitBottomCard();
 			setTimeout(this.updateShadowStyle.bind(this), 500);
 		}
 
@@ -3398,6 +3429,10 @@ function initWallpanel() {
 			this.bottomCardContainer.id = "wallpanel-screensaver-bottom-card";
 			this.infoContainer.appendChild(this.bottomCardContainer);
 
+			this.bottomButtonsBar = document.createElement("div");
+			this.bottomButtonsBar.id = "wallpanel-screensaver-bottom-buttons";
+			this.infoContainer.appendChild(this.bottomButtonsBar);
+
 			this.screensaverOverlay = document.createElement("div");
 			this.screensaverOverlay.id = "wallpanel-screensaver-overlay";
 			this.screensaverContainer.appendChild(this.screensaverOverlay);
@@ -3486,7 +3521,7 @@ function initWallpanel() {
 				this.infoBoxResizeObserver.observe(this.infoBoxContent);
 				// The card at the bottom is fitted again when it, the info box or the screen changes size
 				this.bottomCardResizeObserver = new ResizeObserver(() => this.fitBottomCard());
-				for (const element of [this.bottomCardContainer, this.infoBox, this.infoContainer]) {
+				for (const element of [this.bottomCardContainer, this.bottomButtonsBar, this.infoBox, this.infoContainer]) {
 					this.bottomCardResizeObserver.observe(element);
 				}
 			}
@@ -7708,6 +7743,10 @@ const sceneButtonShowOptions = [
 	{ value: "dark", label: "Only when it is dark" },
 	{ value: "light", label: "Only when it is light" }
 ];
+const sceneButtonPositionOptions = [
+	{ value: "clock", label: "Below the clock" },
+	{ value: "bottom", label: "At the bottom of the screen" }
+];
 // How long a button shows that its scene or script was started, in milliseconds.
 const sceneButtonFeedbackTime = 1500;
 const sceneButtonStyles = `
@@ -7854,6 +7893,11 @@ function getSceneButtons(hass, cardConfig) {
 	return buttons;
 }
 
+// Returns whether the card is scene buttons that sit against the bottom of the idle screen.
+function isBottomSceneButtonsCard(cardConfig) {
+	return cardConfig?.type === `custom:${sceneButtonsCardType}` && cardConfig.position === "bottom";
+}
+
 // Up to two buttons that start a scene or script. On the idle screen they can be used without
 // leaving it, also while it is locked with a PIN.
 class WallpanelSceneButtonsCard extends HTMLElement {
@@ -7874,9 +7918,14 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 				]
 			});
 		}
+		schema.push({
+			name: "position",
+			selector: { select: { mode: "dropdown", options: sceneButtonPositionOptions } }
+		});
 		return {
 			schema,
 			computeLabel: (field) => {
+				if (field.name === "position") return "Position on the idle screen";
 				const [kind, number] = field.name.split("_");
 				return kind === "entity" ? `Button ${number}` : "Show it";
 			}
@@ -7964,8 +8013,8 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 }
 
 // Returns the cards with the scene buttons changed, added before the weather card (below the
-// clock) or removed when no scene is chosen.
-function setSceneButtonsCard(cards, buttons) {
+// clock) or removed when no scene is chosen. The position is only changed when it is given.
+function setSceneButtonsCard(cards, buttons, position) {
 	const isSceneButtonsCard = (card) => card?.type === `custom:${sceneButtonsCardType}`;
 	const change = (card) => {
 		const changed = { ...card };
@@ -7979,6 +8028,8 @@ function setSceneButtonsCard(cards, buttons) {
 				for (const key of ["entity", "show", "name", "icon"]) delete changed[`${key}_${i}`];
 			}
 		}
+		if (position === "bottom") changed.position = "bottom";
+		else if (position) delete changed.position;
 		return changed;
 	};
 	if (!buttons.some(({ entity }) => entity)) return cards.filter((card) => !isSceneButtonsCard(card));
@@ -8084,7 +8135,7 @@ const cardEditorFields = {
 		selector: { select: { mode: "dropdown", options: skinTypeOptions } }
 	},
 	scene_1: {
-		label: "First button below the clock",
+		label: "First scene button",
 		helper: "A scene or script that can be started from the idle screen, also while it is locked.",
 		selector: { entity: { domain: ["scene", "script"] } }
 	},
@@ -8094,13 +8145,18 @@ const cardEditorFields = {
 		selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } }
 	},
 	scene_2: {
-		label: "Second button below the clock",
+		label: "Second scene button",
 		selector: { entity: { domain: ["scene", "script"] } }
 	},
 	scene_2_show: {
 		label: "Show the second button",
 		required: true,
 		selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } }
+	},
+	scene_position: {
+		label: "Place the scene buttons",
+		required: true,
+		selector: { select: { mode: "dropdown", options: sceneButtonPositionOptions } }
 	},
 	bottom_card_type: {
 		label: "Card at the bottom",
@@ -8220,6 +8276,7 @@ function readSettings(cardConfig) {
 		scene_1_show: showValues.includes(sceneCard.show_1) ? sceneCard.show_1 : "always",
 		scene_2: sceneCard.entity_2 || "",
 		scene_2_show: showValues.includes(sceneCard.show_2) ? sceneCard.show_2 : "always",
+		scene_position: sceneCard.position === "bottom" ? "bottom" : "clock",
 		bottom_card_type: options.bottom_card?.type || "none",
 		bottom_card: options.bottom_card?.type ? options.bottom_card : undefined
 	};
@@ -8272,12 +8329,16 @@ function applySettings(cardConfig, settings, previous) {
 		const nowcast = settings.weather_nowcast || "";
 		result.cards = setWeatherCard(result.cards || [], weather, { detailed, skinType, nowcast });
 	}
-	const sceneOptions = ["scene_1", "scene_1_show", "scene_2", "scene_2_show"];
+	const sceneOptions = ["scene_1", "scene_1_show", "scene_2", "scene_2_show", "scene_position"];
 	if (sceneOptions.some((key) => (settings[key] || "") !== (previous[key] || ""))) {
-		result.cards = setSceneButtonsCard(result.cards || [], [
-			{ entity: settings.scene_1, show: settings.scene_1_show },
-			{ entity: settings.scene_2, show: settings.scene_2_show }
-		]);
+		result.cards = setSceneButtonsCard(
+			result.cards || [],
+			[
+				{ entity: settings.scene_1, show: settings.scene_1_show },
+				{ entity: settings.scene_2, show: settings.scene_2_show }
+			],
+			settings.scene_position
+		);
 	}
 	if (JSON.stringify(settings.bottom_card) !== JSON.stringify(previous.bottom_card)) {
 		if (settings.bottom_card?.type) result.bottom_card = settings.bottom_card;
@@ -8458,6 +8519,7 @@ class WallpanelCardEditor extends HTMLElement {
 			weather_skin_type: !this.settings.weather,
 			scene_1_show: !this.settings.scene_1,
 			scene_2_show: !this.settings.scene_2,
+			scene_position: !this.settings.scene_1 && !this.settings.scene_2,
 			bottom_card: !this.settings.bottom_card,
 			info_shift: Boolean(this.settings.bottom_card),
 			black_screen_from: !this.settings.black_screen_at_night,

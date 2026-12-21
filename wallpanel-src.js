@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.30";
+const version = "4.70.0-uberflyx.31";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -2496,7 +2496,8 @@ function initWallpanel() {
 		// from the bottom edge keeps that edge in place, so fitting again gives the same result.
 		fitBottomCard() {
 			const container = this.bottomCardContainer;
-			if (!container) return;
+			// Asleep, nothing has a size. The resize observer fits the card again on waking up.
+			if (!container || this.asleep) return;
 			this.layoutBottomButtons();
 			let scale = 1;
 			if (this.bottomCardActive && container.style.display !== "none") {
@@ -3294,6 +3295,7 @@ function initWallpanel() {
 			this.style.visibility = "hidden";
 			this.style.opacity = 0;
 			this.style.position = "fixed";
+			this.sleep();
 
 			if (!this.timerInterval) {
 				this.timerInterval = setInterval(this.timer.bind(this), 1000);
@@ -3466,8 +3468,11 @@ function initWallpanel() {
 				}
 			};
 			eventNames.forEach(function (eventName) {
-				// Consuming a swipe on touchend must also cancel its compatibility click.
-				const options = eventName === "touchend" ? { capture: true, passive: false } : true;
+				// Consuming a swipe on touchend must also cancel its compatibility click. Listeners that
+				// never cancel their event are passive, so scrolling never waits for them.
+				const options = ["click", "touchend", "keydown"].includes(eventName)
+					? { capture: true, passive: false }
+					: { capture: true, passive: true };
 				window.addEventListener(eventName, interactionHandler, options);
 				wp.windowEventHandlers.push({ eventName, handler: interactionHandler, options });
 			});
@@ -3534,6 +3539,10 @@ function initWallpanel() {
 			if (this.afterFadeoutTimer) {
 				clearTimeout(this.afterFadeoutTimer);
 				this.afterFadeoutTimer = null;
+			}
+			if (this.sleepTimeout) {
+				clearTimeout(this.sleepTimeout);
+				this.sleepTimeout = null;
 			}
 			this.releaseAllMedia();
 			this.clearMediaListRetry();
@@ -5887,6 +5896,8 @@ function initWallpanel() {
 			}
 			this.mediaLoadRetryAt = 0;
 			this.blackScreenWoken = false;
+			// Layout must be available before anything below measures the screensaver.
+			this.wake();
 			this.screensaverStartedAt = Date.now();
 			const screensaverSessionId = ++this.screensaverSessionId;
 			this.screensaverStoppedAt = null;
@@ -5907,6 +5918,7 @@ function initWallpanel() {
 				logger.debug("Wallpanel not active, not starting screensaver");
 				this.screensaverStartedAt = null;
 				this.screensaverStoppedAt = Date.now();
+				this.sleep();
 				return;
 			}
 
@@ -6001,6 +6013,29 @@ function initWallpanel() {
 			return Boolean(this.screensaverStartedAt) && this.screensaverStartedAt > 0;
 		}
 
+		// A stopped screensaver is taken out of the page, so the browser spends no layout, paint
+		// or animation work on it while the dashboard is used.
+		sleep() {
+			if (this.sleepTimeout) {
+				clearTimeout(this.sleepTimeout);
+				this.sleepTimeout = null;
+			}
+			this.asleep = true;
+			this.style.display = "none";
+		}
+
+		wake() {
+			if (this.sleepTimeout) {
+				clearTimeout(this.sleepTimeout);
+				this.sleepTimeout = null;
+			}
+			if (!this.asleep) return;
+			this.asleep = false;
+			this.style.removeProperty("display");
+			// Apply the hidden state before the fade-in, so the opacity transition runs.
+			void this.offsetWidth;
+		}
+
 		// API for use with Browser Mod.
 		stopScreensaver(fadeOutTime = 0.0) {
 			if (this.pinLock) {
@@ -6059,6 +6094,15 @@ function initWallpanel() {
 					}
 				},
 				Math.round(fadeOutTime * 1000)
+			);
+			// Media fades may clear the timer above, so sleeping has a timer of its own.
+			if (this.sleepTimeout) clearTimeout(this.sleepTimeout);
+			this.sleepTimeout = setTimeout(
+				() => {
+					this.sleepTimeout = null;
+					if (!this.screensaverRunning()) this.sleep();
+				},
+				Math.round(fadeOutTime * 1000) + 50
 			);
 
 			setTimeout(this.setScreensaverEntityState.bind(this), 25);

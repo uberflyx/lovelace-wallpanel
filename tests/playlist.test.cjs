@@ -69,7 +69,9 @@ function harness(playlist, options = {}) {
 		"updateStyle",
 		"createInfoBoxContent",
 		"setupScreensaver",
-		"setScreensaverEntityState"
+		"setScreensaverEntityState",
+		"wake",
+		"sleep"
 	]) {
 		panel[name] = () => {};
 	}

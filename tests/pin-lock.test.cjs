@@ -319,6 +319,32 @@ test("scene buttons at the bottom of the screen work on a locked idle screen", {
 	);
 });
 
+test("a stopped screensaver leaves the page and comes back on the next start", { skip }, () => {
+	runPhases([
+		{ fade_in_time: 0.5, fade_out_time_interaction: 0.3 },
+		`
+  const display = () => getComputedStyle(wallpanel).display;
+  check(display() === "none", "The screensaver is out of the page before it first starts");
+  await wallpanel.startScreensaver();
+  check(display() !== "none" && wallpanel.screensaverContainer.clientWidth > 0, "A started screensaver has a size");
+  await wait(150);
+  const opacity = Number(getComputedStyle(wallpanel).opacity);
+  check(opacity > 0 && opacity < 1, "It still fades in after waking up");
+  await wait(600);
+  tapScreen();
+  await wait(100);
+  check(display() !== "none", "It stays in the page while fading out");
+  await wait(500);
+  check(display() === "none", "It leaves the page after the fade-out");
+  await wallpanel.startScreensaver();
+  wallpanel.stopScreensaver();
+  await wallpanel.startScreensaver();
+  await wait(500);
+  check(display() !== "none" && wallpanel.screensaverRunning(), "A quick restart cancels going to sleep");
+`
+	]);
+});
+
 test("the PIN pad and the screensaver fade in and out", { skip }, () => {
 	runPhases([
 		{ pin: "0482", fade_in_time: 0, fade_out_time_interaction: 1 },

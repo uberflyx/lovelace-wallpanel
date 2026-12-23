@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.34";
+const version = "4.70.0-uberflyx.35";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7915,6 +7915,8 @@ const sceneButtonPositionOptions = [
 ];
 // How long a button shows that its scene or script was started, in milliseconds.
 const sceneButtonFeedbackTime = 1500;
+// How long the buttons stay bright after somebody came near, in seconds.
+const sceneButtonNearTime = 20;
 const sceneButtonStyles = `
 	:host {
 		display: block;
@@ -8029,10 +8031,32 @@ const sceneButtonStyles = `
 		background: currentColor;
 		opacity: 0.2;
 	}
-	button.done ha-icon {
+	/* Somebody is near: the icons are lighter and the tiles stand out more */
+	button ha-icon,
+	.name {
+		transition:
+			color 0.3s ease-out,
+			opacity 0.3s ease-out;
+	}
+	.near button::before {
+		opacity: 0.8;
+		transition-duration: 0.3s;
+	}
+	.near button.colored ha-icon {
+		color: color-mix(in srgb, currentColor 50%, white);
+	}
+	.near .name {
+		opacity: 1;
+	}
+	.near button:active::before {
+		opacity: 1;
+		background: rgba(255, 255, 255, 0.2);
+		transition-duration: 0.05s;
+	}
+	.buttons button.done ha-icon {
 		color: var(--success-color, #66bb6a);
 	}
-	button.failed ha-icon {
+	.buttons button.failed ha-icon {
 		color: var(--error-color, #ef7064);
 	}
 	.name {
@@ -8049,7 +8073,9 @@ const sceneButtonStyles = `
 	@media (prefers-reduced-motion: reduce) {
 		button,
 		button::before,
-		button::after {
+		button::after,
+		button ha-icon,
+		.name {
 			transition: none;
 		}
 		button:active {
@@ -8082,6 +8108,13 @@ function getSceneButtons(hass, cardConfig) {
 	return buttons;
 }
 
+// Returns whether the state says that somebody came near: a sensor that is on, or an event
+// entity, whose state is the time of its last event, with a new time.
+function isNearSignal(previousState, state) {
+	if (!state || ["off", "unknown", "unavailable"].includes(state)) return false;
+	return state === "on" || (previousState !== undefined && state !== previousState);
+}
+
 // Returns whether the card is scene buttons that sit against the bottom of the idle screen.
 function isBottomSceneButtonsCard(cardConfig) {
 	return cardConfig?.type === `custom:${sceneButtonsCardType}` && cardConfig.position === "bottom";
@@ -8112,9 +8145,23 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 			name: "position",
 			selector: { select: { mode: "dropdown", options: sceneButtonPositionOptions } }
 		});
+		schema.push({
+			type: "grid",
+			name: "",
+			schema: [
+				{ name: "near_entity", selector: { entity: { domain: ["binary_sensor", "event"] } } },
+				{
+					name: "near_time",
+					default: sceneButtonNearTime,
+					selector: { number: { min: 1, max: 600, mode: "box", unit_of_measurement: "s" } }
+				}
+			]
+		});
 		return {
 			schema,
 			computeLabel: (field) => {
+				if (field.name === "near_entity") return "Brighter when somebody is near";
+				if (field.name === "near_time") return "Stay bright for";
 				if (field.name === "position") return "Position on the idle screen";
 				const [kind, number] = field.name.split("_");
 				return kind === "entity" ? `Button ${number}` : kind === "color" ? "Color" : "Show it";
@@ -8132,6 +8179,29 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 		if (!this.cardConfig) return;
 		const { entity_1, entity_2 } = this.cardConfig;
 		if (haveCardInputsChanged(this, hass, [entity_1, entity_2, "sun.sun"])) this.render();
+		this.updateNear();
+	}
+
+	// Makes the buttons brighter when somebody comes near, until a while after the last signal
+	updateNear() {
+		const state = this._hass.states[this.cardConfig.near_entity]?.state;
+		if (state === this.nearState) return;
+		const isNear = isNearSignal(this.lastNearSignal, state);
+		// An event entity that was unavailable comes back with the time of its old event
+		if (state && state !== "unavailable") this.lastNearSignal = state;
+		const wasOn = this.nearState === "on";
+		this.nearState = state;
+		if (!isNear && !wasOn) return;
+		clearTimeout(this.nearTimeout);
+		this.setNear(true);
+		if (state === "on") return;
+		const seconds = Number(this.cardConfig.near_time) || sceneButtonNearTime;
+		this.nearTimeout = setTimeout(() => this.setNear(false), seconds * 1000);
+	}
+
+	setNear(isNear) {
+		this.isNear = isNear;
+		this.shadowRoot?.querySelector(".buttons")?.classList.toggle("near", isNear);
 	}
 
 	connectedCallback() {
@@ -8153,7 +8223,7 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 		const style = document.createElement("style");
 		style.textContent = sceneButtonStyles;
 		const container = document.createElement("div");
-		container.className = "buttons";
+		container.className = this.isNear ? "buttons near" : "buttons";
 		for (const { entityId, name, icon, color } of buttons) {
 			const button = document.createElement("button");
 			button.type = "button";

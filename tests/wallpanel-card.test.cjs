@@ -63,7 +63,8 @@ const {
 	getInfoShiftKeyframes,
 	isBottomCardActive,
 	getBottomCardScale,
-	isBottomSceneButtonsCard
+	isBottomSceneButtonsCard,
+	isNearSignal
 } = new Function(
 	"HTMLElement",
 	"document",
@@ -91,7 +92,8 @@ const {
 			getInfoShiftKeyframes,
 			isBottomCardActive,
 			getBottomCardScale,
-			isBottomSceneButtonsCard
+			isBottomSceneButtonsCard,
+			isNearSignal
 		};`
 )(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
 
@@ -747,6 +749,17 @@ test("scene buttons show the chosen scenes and scripts at the chosen time of day
 		getSceneButtons(hass("above_horizon"), { entity_1: "scene.evening", color_1: color })[0].color;
 	assert.equal(getColor("indigo"), "var(--indigo-color, indigo)");
 	assert.equal(getColor("#3f51b5"), "#3f51b5");
+});
+
+test("scene buttons notice a sensor that is on and a new event, and nothing else", () => {
+	assert.equal(isNearSignal("off", "on"), true);
+	assert.equal(isNearSignal("on", "off"), false);
+	assert.equal(isNearSignal("unknown", "2026-01-01T10:00:00"), true);
+	assert.equal(isNearSignal("2026-01-01T10:00:00", "2026-01-01T10:05:00"), true);
+	assert.equal(isNearSignal("2026-01-01T10:00:00", "2026-01-01T10:00:00"), false);
+	assert.equal(isNearSignal(undefined, "2026-01-01T10:00:00"), false);
+	assert.equal(isNearSignal("2026-01-01T10:00:00", "unavailable"), false);
+	assert.equal(isNearSignal("off", undefined), false);
 });
 
 test("the editor puts the scene buttons below the clock, above the weather", () => {

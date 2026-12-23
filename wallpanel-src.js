@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.32";
+const version = "4.70.0-uberflyx.33";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8207,6 +8207,262 @@ function setSceneButtonsCard(cards, buttons, position) {
 	return [...cards.slice(0, index), change({ type: `custom:${sceneButtonsCardType}` }), ...cards.slice(index)];
 }
 
+const powerCardType = "wallpanel-power-card";
+const powerValueCount = 4;
+const powerBatterySegments = 24;
+const powerColorOptions = [
+	{ value: "more_is_greener", label: "More is greener" },
+	{ value: "less_is_greener", label: "Less is greener" }
+];
+const powerCardStyles = `
+	:host {
+		display: block;
+		font-size: 16px;
+		color: var(--primary-text-color);
+	}
+	.values,
+	.battery {
+		display: flex;
+		max-width: 30em;
+		margin: 0 auto;
+		padding: 0 1.25em;
+	}
+	.values {
+		gap: 1.5em;
+	}
+	.item {
+		flex: 1 1 0;
+		min-width: 0;
+		text-align: center;
+	}
+	.value {
+		font-size: 2.6em;
+		font-weight: 700;
+		line-height: 1.1;
+		letter-spacing: -0.02em;
+		white-space: nowrap;
+	}
+	.unit {
+		margin-left: 0.2em;
+		font-size: 0.4em;
+		font-weight: 500;
+		letter-spacing: 0;
+		opacity: 0.6;
+	}
+	.bar {
+		height: 0.3em;
+		margin: 0.5em 0;
+		overflow: hidden;
+		border-radius: 0.15em;
+		background: rgba(255, 255, 255, 0.15);
+	}
+	.level {
+		height: 100%;
+		border-radius: inherit;
+	}
+	.name {
+		overflow: hidden;
+		font-weight: 500;
+		opacity: 0.75;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.zero .value {
+		font-weight: 500;
+	}
+	.zero {
+		opacity: 0.5;
+	}
+	.battery {
+		align-items: center;
+		gap: 0.6em;
+		margin-top: 1.4em;
+		padding-bottom: 1.6em;
+	}
+	.battery ha-icon {
+		--mdc-icon-size: 1.2em;
+		display: flex;
+		opacity: 0.75;
+	}
+	.segments {
+		display: flex;
+		flex: 1 1 0;
+		gap: 0.25em;
+	}
+	.segment {
+		flex: 1 1 0;
+		height: 0.3em;
+		border-radius: 0.15em;
+		background: rgba(255, 255, 255, 0.15);
+	}
+	.percent {
+		font-weight: 500;
+		opacity: 0.75;
+	}
+`;
+
+// Returns a color from red (0) over yellow to green (1).
+function getLevelColor(level) {
+	return `hsl(${Math.round(Math.min(Math.max(level, 0), 1) * 125)}, 62%, 52%)`;
+}
+
+// Returns the values to show. Watts are shown in kilowatts, so all values can be compared at a glance.
+function getPowerView(hass, cardConfig) {
+	const values = [];
+	for (let i = 1; i <= powerValueCount; i++) {
+		const state = hass.states[cardConfig[`entity_${i}`]];
+		if (!state) continue;
+		const value = state.state === "" ? NaN : Number(state.state);
+		const { unit_of_measurement: stateUnit = "", friendly_name: friendlyName } = state.attributes;
+		const isWatt = stateUnit === "W";
+		const unit = isWatt ? "kW" : stateUnit;
+		const max = Number(cardConfig[`max_${i}`]) || (isWatt ? 10000 : unit === "kW" ? 10 : 100);
+		const share = isNaN(value) ? 0 : Math.min(Math.abs(value) / max, 1);
+		const shown = isWatt ? value / 1000 : value;
+		const rounded = Number(shown.toFixed(unit === "%" ? 0 : 1));
+		const text = isNaN(value) ? "–" : rounded ? rounded.toFixed(unit === "%" ? 0 : 1) : "0";
+		const color = cardConfig[`color_${i}`] || "less_is_greener";
+		const levels = {
+			// Starts at orange, a little solar power is no reason for an alarming red
+			more_is_greener: getLevelColor(0.28 + share),
+			less_is_greener: getLevelColor(1 - share)
+		};
+		values.push({
+			name: cardConfig[`name_${i}`] || friendlyName || state.entity_id || "",
+			text,
+			unit: isNaN(value) ? "" : unit,
+			isZero: !rounded,
+			percent: rounded ? Math.max(Math.round(share * 100), 1) : 0,
+			color: levels[color] || color
+		});
+	}
+	const batteryState = hass.states[cardConfig.battery_entity]?.state;
+	const charge = batteryState ? Number(batteryState) : NaN;
+	const battery = isNaN(charge)
+		? null
+		: {
+				percent: Math.round(charge),
+				segments: Math.min(Math.round((charge / 100) * powerBatterySegments), powerBatterySegments),
+				// Red up to 15%, green from 75%
+				color: getLevelColor((charge - 15) / 60)
+			};
+	return { values, battery };
+}
+
+// Up to four values in one line, large enough to be read from across the room, such as the solar,
+// grid and home power, with the charge of a battery as a dashed line below.
+class WallpanelPowerCard extends HTMLElement {
+	static getStubConfig(hass) {
+		const find = (deviceClass) =>
+			Object.keys(hass.states).filter(
+				(entityId) => entityId.startsWith("sensor.") && hass.states[entityId].attributes?.device_class === deviceClass
+			);
+		const stub = {};
+		find("power")
+			.slice(0, 3)
+			.forEach((entityId, i) => (stub[`entity_${i + 1}`] = entityId));
+		return stub;
+	}
+
+	static getConfigForm() {
+		const labels = { entity: "Value", name: "Name", max: "Full bar at", color: "Color" };
+		const schema = [];
+		for (let i = 1; i <= powerValueCount; i++) {
+			schema.push({
+				type: "grid",
+				name: "",
+				schema: [
+					{ name: `entity_${i}`, selector: { entity: { domain: "sensor" } } },
+					{ name: `name_${i}`, selector: { text: {} } },
+					{ name: `max_${i}`, selector: { number: { min: 0, step: "any", mode: "box" } } },
+					{
+						name: `color_${i}`,
+						selector: { select: { mode: "dropdown", custom_value: true, options: powerColorOptions } }
+					}
+				]
+			});
+		}
+		schema.push({ name: "battery_entity", selector: { entity: { domain: "sensor", device_class: "battery" } } });
+		return {
+			schema,
+			computeLabel: (field) => {
+				if (field.name === "battery_entity") return "Battery charge";
+				const [kind, number] = field.name.split("_");
+				return kind === "entity" ? `${labels.entity} ${number}` : labels[kind];
+			},
+			computeHelper: (field) =>
+				field.name.startsWith("max_") ? "In the unit of the sensor, for example 8000 for watts." : undefined
+		};
+	}
+
+	setConfig(cardConfig) {
+		this.cardConfig = cardConfig;
+		this.render();
+	}
+
+	set hass(hass) {
+		this._hass = hass;
+		if (!this.cardConfig) return;
+		const entityIds = [this.cardConfig.battery_entity];
+		for (let i = 1; i <= powerValueCount; i++) entityIds.push(this.cardConfig[`entity_${i}`]);
+		if (haveCardInputsChanged(this, hass, entityIds)) this.render();
+	}
+
+	render() {
+		if (!this.cardConfig || !this._hass) return;
+		const view = getPowerView(this._hass, this.cardConfig);
+		const rendered = JSON.stringify(view);
+		if (rendered === this.rendered) return;
+		this.rendered = rendered;
+		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+		const createElement = (className, ...children) => {
+			const element = document.createElement("div");
+			element.className = className;
+			element.append(...children);
+			return element;
+		};
+		const style = document.createElement("style");
+		style.textContent = powerCardStyles;
+		const values = createElement("values");
+		for (const { name, text, unit, isZero, percent, color } of view.values) {
+			const value = createElement("value", text);
+			if (unit) {
+				const unitElement = document.createElement("span");
+				unitElement.className = "unit";
+				unitElement.append(unit);
+				value.append(unitElement);
+			}
+			const level = createElement("level");
+			level.style.width = `${percent}%`;
+			level.style.background = color;
+			values.append(
+				createElement(isZero ? "item zero" : "item", value, createElement("bar", level), createElement("name", name))
+			);
+		}
+		this.shadowRoot.textContent = "";
+		this.shadowRoot.append(style, values);
+		if (!view.battery) return;
+		const { percent, segments: lit, color } = view.battery;
+		const segments = createElement("segments");
+		for (let i = 0; i < powerBatterySegments; i++) {
+			const segment = createElement("segment");
+			if (i < lit) segment.style.background = color;
+			segments.append(segment);
+		}
+		const icon = document.createElement("ha-icon");
+		icon.setAttribute("icon", "mdi:battery");
+		this.shadowRoot.append(createElement("battery", icon, segments, createElement("percent", `${percent}%`)));
+	}
+
+	getCardSize() {
+		return 2;
+	}
+
+	getGridOptions() {
+		return { columns: 12, rows: "auto", min_columns: 6 };
+	}
+}
+
 // Options of the WallPanel card that are not options of the dashboard configuration.
 const defaultCardOptions = {
 	only_visible_while_editing: true,
@@ -8755,6 +9011,15 @@ if (!customElements.get(sceneButtonsCardType)) {
 		type: sceneButtonsCardType,
 		name: "WallPanel Scene Buttons",
 		description: "Up to two buttons that start a scene or script, also from a locked idle screen",
+		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
+	});
+}
+if (!customElements.get(powerCardType)) {
+	customElements.define(powerCardType, WallpanelPowerCard);
+	window.customCards.push({
+		type: powerCardType,
+		name: "WallPanel Power",
+		description: "Large solar, grid and home power in one line, with the charge of the battery",
 		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
 	});
 }

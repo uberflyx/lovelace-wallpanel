@@ -52,6 +52,8 @@ const {
 	WallpanelCardEditor,
 	WallpanelWeatherCard,
 	WallpanelSceneButtonsCard,
+	WallpanelPowerCard,
+	getPowerView,
 	getSceneButtons,
 	readSettings,
 	validateSettings,
@@ -78,6 +80,8 @@ const {
 			WallpanelCardEditor,
 			WallpanelWeatherCard,
 			WallpanelSceneButtonsCard,
+			WallpanelPowerCard,
+			getPowerView,
 			getSceneButtons,
 			readSettings,
 			validateSettings,
@@ -871,4 +875,85 @@ test("the weather and scene cards only react to their own entities", () => {
 	} finally {
 		Date.now = realNow;
 	}
+});
+
+const powerConfig = {
+	entity_1: "sensor.solar",
+	name_1: "Solar",
+	max_1: 8000,
+	color_1: "more_is_greener",
+	entity_2: "sensor.grid",
+	name_2: "Grid",
+	entity_3: "sensor.home",
+	battery_entity: "sensor.charge"
+};
+function createPowerHass(solar, grid, home, charge) {
+	const power = (state, name) => ({ state, attributes: { unit_of_measurement: "W", friendly_name: name } });
+	return {
+		states: {
+			"sensor.solar": power(solar, "PV"),
+			"sensor.grid": power(grid, "Mains"),
+			"sensor.home": power(home, "House"),
+			"sensor.charge": { state: charge, attributes: { unit_of_measurement: "%" } }
+		}
+	};
+}
+const getHue = (color) => Number(/^hsl\((\d+),/.exec(color)[1]);
+
+test("the power card shows kilowatts, names and the share of the maximum", () => {
+	const { values, battery } = getPowerView(createPowerHass("5180", "0", "2090", "66.4"), powerConfig);
+	assert.deepEqual(
+		values.map(({ name, text, unit, isZero, percent }) => [name, text, unit, isZero, percent]),
+		[
+			["Solar", "5.2", "kW", false, 65],
+			["Grid", "0", "kW", true, 0],
+			["House", "2.1", "kW", false, 21]
+		]
+	);
+	assert.equal(battery.percent, 66);
+	assert.equal(battery.segments, 16);
+	const extremes = getPowerView(createPowerHass("20", "unavailable", "-15000", "100"), powerConfig).values;
+	assert.deepEqual(
+		extremes.map(({ text, isZero, percent }) => [text, isZero, percent]),
+		[
+			["0", true, 0],
+			["–", true, 0],
+			["-15.0", false, 100]
+		]
+	);
+	assert.equal(getPowerView(createPowerHass("1", "1", "1", "unknown"), powerConfig).battery, null);
+});
+
+test("more solar power and charge are greener, more power from the grid is redder", () => {
+	const views = [0, 1000, 3000, 6000, 9000].map((power) =>
+		getPowerView(createPowerHass(`${power}`, `${power}`, "0", `${power / 90}`), powerConfig)
+	);
+	for (let i = 1; i < views.length; i++) {
+		const hues = ([previous, view]) => [getHue(previous), getHue(view)];
+		const [solarBefore, solar] = hues([views[i - 1].values[0].color, views[i].values[0].color]);
+		const [gridBefore, grid] = hues([views[i - 1].values[1].color, views[i].values[1].color]);
+		const [chargeBefore, charge] = hues([views[i - 1].battery.color, views[i].battery.color]);
+		assert.ok(solar >= solarBefore && grid < gridBefore && charge >= chargeBefore);
+	}
+	assert.equal(getHue(views[0].values[0].color), 35, "Little solar power is orange, not red");
+	assert.equal(getHue(views[4].values[0].color), 125);
+	assert.equal(getHue(views[0].battery.color), 0);
+	const fixed = getPowerView(createPowerHass("1", "1", "1", "1"), { ...powerConfig, color_2: "#2196f3" });
+	assert.equal(fixed.values[1].color, "#2196f3");
+});
+
+test("the power card draws the battery as a dashed line", () => {
+	const card = new WallpanelPowerCard();
+	card.setConfig(powerConfig);
+	card.hass = createPowerHass("5180", "0", "2090", "50");
+	const [, values, battery] = card.shadowRoot.children;
+	assert.equal(values.children.length, 3);
+	const segments = battery.children[1].children;
+	assert.equal(segments.length, 24);
+	assert.equal(segments.filter(({ style }) => style.background).length, 12);
+	card.hass = createPowerHass("5180", "0", "2090", "unavailable");
+	assert.equal(card.shadowRoot.children.length, 2, "Without a known charge there is no line");
+	assert.ok(
+		isBottomCardActive({ type: "custom:wallpanel-power-card", ...powerConfig }, createPowerHass("0", "0", "0", "50"))
+	);
 });

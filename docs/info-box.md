@@ -105,6 +105,31 @@ style:
     --ha-card-background: none
 ```
 
+### Power card
+The card `custom:wallpanel-power-card` shows up to four values in one line, large enough to be read from across the room, for example the solar, grid and home power. A bar below each value shows how high it is. The charge of a battery can be added as a dashed line below. It fits well as the [card at the bottom](#card-at-the-bottom) and can also be used on any dashboard.
+
+```yaml
+bottom_card:
+  type: custom:wallpanel-power-card
+  entity_1: sensor.solar_power
+  name_1: Solar
+  max_1: 8000
+  color_1: more_is_greener
+  entity_2: sensor.grid_power
+  name_2: Grid
+  entity_3: sensor.load_power
+  name_3: Home
+  battery_entity: sensor.battery_charge
+```
+
+| Option | Description | Default |
+| ------ | ----------- | ------- |
+| `entity_1` to `entity_4` | The sensors to show. Watts are shown in kilowatts. | |
+| `name_1` to `name_4` | Name below the value. | Name of the sensor |
+| `max_1` to `max_4` | The value at which the bar is full, in the unit of the sensor. | 10 kW, or 100 for other units |
+| `color_1` to `color_4` | Color of the bar: `more_is_greener`, `less_is_greener` or any CSS color. | `less_is_greener` |
+| `battery_entity` | A sensor with the charge of a battery in percent. The line turns from red to green the fuller it is. | |
+
 ### Weather card
 WallPanel includes a compact weather card that fits below a clock.
 It works with every weather entity of Home Assistant and shows the condition as an icon, the temperature, the humidity and the UV index.

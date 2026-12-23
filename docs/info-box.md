@@ -197,6 +197,7 @@ wallpanel:
 | `show_1`, `show_2` | When the button is shown: `always`, `dark` or `light`. | `always` |
 | `name_1`, `name_2` | Name of the button. | Name of the scene or script |
 | `icon_1`, `icon_2` | Icon of the button. | Icon of the scene or script |
+| `color_1`, `color_2` | Color of the icon, with a tinted circle behind it as on the tiles of Home Assistant: a color name such as `indigo` or any CSS color. | |
 | `position` | Where the buttons are on the idle screen: `clock` in the info box, below the clock, or `bottom` in a row against the bottom of the screen. | `clock` |
 
 The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the clock, above the weather card, and can move the buttons to the bottom of the screen.

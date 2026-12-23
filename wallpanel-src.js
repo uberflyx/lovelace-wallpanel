@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.33";
+const version = "4.70.0-uberflyx.34";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8010,6 +8010,25 @@ const sceneButtonStyles = `
 		--mdc-icon-size: 2em;
 		display: flex;
 	}
+	/* With a color, the icon gets the tinted circle that the tiles of Home Assistant have */
+	button.colored {
+		gap: 0.3em;
+	}
+	button.colored ha-icon {
+		--mdc-icon-size: 1.6em;
+		padding: 0.45em;
+	}
+	button.colored ha-icon::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		border-radius: 50%;
+		background: currentColor;
+		opacity: 0.2;
+	}
 	button.done ha-icon {
 		color: var(--success-color, #66bb6a);
 	}
@@ -8019,6 +8038,7 @@ const sceneButtonStyles = `
 	.name {
 		max-width: 100%;
 		overflow: hidden;
+		color: var(--primary-text-color);
 		font-size: 0.72em;
 		line-height: 1.25;
 		letter-spacing: 0.01em;
@@ -8050,10 +8070,13 @@ function getSceneButtons(hass, cardConfig) {
 		const show = cardConfig[`show_${i}`] || "always";
 		if ((show === "dark" && !isDark) || (show === "light" && isDark)) continue;
 		const defaultIcon = entityId.startsWith("script.") ? "mdi:script-text-play" : "mdi:palette";
+		const color = cardConfig[`color_${i}`];
 		buttons.push({
 			entityId,
 			name: cardConfig[`name_${i}`] || state.attributes.friendly_name || entityId,
-			icon: cardConfig[`icon_${i}`] || state.attributes.icon || defaultIcon
+			icon: cardConfig[`icon_${i}`] || state.attributes.icon || defaultIcon,
+			// Names such as "indigo" are colors of the Home Assistant theme
+			...(color ? { color: /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color } : {})
 		});
 	}
 	return buttons;
@@ -8080,7 +8103,8 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 				name: "",
 				schema: [
 					{ name: `entity_${i}`, selector: { entity: { domain: ["scene", "script"] } } },
-					{ name: `show_${i}`, selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } } }
+					{ name: `show_${i}`, selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } } },
+					{ name: `color_${i}`, selector: { ui_color: {} } }
 				]
 			});
 		}
@@ -8093,7 +8117,7 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 			computeLabel: (field) => {
 				if (field.name === "position") return "Position on the idle screen";
 				const [kind, number] = field.name.split("_");
-				return kind === "entity" ? `Button ${number}` : "Show it";
+				return kind === "entity" ? `Button ${number}` : kind === "color" ? "Color" : "Show it";
 			}
 		};
 	}
@@ -8130,10 +8154,14 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 		style.textContent = sceneButtonStyles;
 		const container = document.createElement("div");
 		container.className = "buttons";
-		for (const { entityId, name, icon } of buttons) {
+		for (const { entityId, name, icon, color } of buttons) {
 			const button = document.createElement("button");
 			button.type = "button";
 			button.dataset.wallpanelAction = entityId;
+			if (color) {
+				button.className = "colored";
+				button.style.color = color;
+			}
 			// The name under the icon can be cut short, the full name is read out and shown on hover
 			button.title = name;
 			button.setAttribute("aria-label", name);
@@ -8193,7 +8221,7 @@ function setSceneButtonsCard(cards, buttons, position) {
 				changed[`show_${i}`] = show || "always";
 				if (changed[`show_${i}`] === "always") delete changed[`show_${i}`];
 			} else {
-				for (const key of ["entity", "show", "name", "icon"]) delete changed[`${key}_${i}`];
+				for (const key of ["entity", "show", "name", "icon", "color"]) delete changed[`${key}_${i}`];
 			}
 		}
 		if (position === "bottom") changed.position = "bottom";

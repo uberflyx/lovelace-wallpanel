@@ -743,6 +743,10 @@ test("scene buttons show the chosen scenes and scripts at the chosen time of day
 		icon_1: "mdi:tea"
 	});
 	assert.deepEqual(named, [{ entityId: "scene.evening", name: "Relax", icon: "mdi:tea" }]);
+	const getColor = (color) =>
+		getSceneButtons(hass("above_horizon"), { entity_1: "scene.evening", color_1: color })[0].color;
+	assert.equal(getColor("indigo"), "var(--indigo-color, indigo)");
+	assert.equal(getColor("#3f51b5"), "#3f51b5");
 });
 
 test("the editor puts the scene buttons below the clock, above the weather", () => {

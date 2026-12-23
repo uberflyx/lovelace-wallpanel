@@ -108,11 +108,13 @@ function harness(layout = "adaptive", options = {}) {
 		"setDisplayTime",
 		"setupScreensaver",
 		"createInfoBoxContent",
+		"waitForContent",
 		"setScreensaverEntityState"
 	]) {
 		panel[name] = () => {};
 	}
 	panel.getActiveMediaElement = () => panel.imageOne;
+	panel.isPlaylistActive = () => false;
 	panel.switchActiveMedia = async () => {};
 	return {
 		panel,

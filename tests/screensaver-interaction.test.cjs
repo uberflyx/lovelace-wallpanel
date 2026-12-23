@@ -245,6 +245,8 @@ for (const name of [
   panel[name] = () => {};
 }
 panel.createInfoBoxContent = () => panel.updateInfoContainerVisibility();
+panel.waitForContent = async () => {};
+panel.isPlaylistActive = () => false;
 panel.switchActiveMedia = async () => {};
 document.body.append(panel);
 (async () => {

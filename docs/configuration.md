@@ -23,6 +23,7 @@ You can set the following configuration parameters for every individual Home Ass
 | idle_time                        | Time in seconds after which the screensaver will start (0 = screensaver disabled).                     | 15        |
 | start_when_opened                | Start the screensaver immediately when the dashboard or page is opened. See [WallPanel card](#wallpanel-card). | false      |
 | return_from_other_pages          | Return to this dashboard and start the screensaver after `idle_time` if another page without a WallPanel configuration was left open. | false      |
+| state_update_interval            | Update the page at most once in this number of seconds when sensors change (0 = show every change immediately). Makes slow wall panels react faster to a touch when many sensors change every second. For some seconds after a touch, changes of lights, media players and everything else that is not a sensor are still shown immediately. Commands of the `command_entity` can be delayed by the same time. | 0 |
 | fade_in_time                     | Screensaver fade-in time in seconds.                                                                   | 3.0       |
 | fade_out_time_motion_detected    | Screensaver fade-out time in seconds when the screensaver is stopped because motion is detected.       | 1.0       |
 | fade_out_time_screensaver_entity | Screensaver fade-out time in seconds when the screensaver is turned off by the screensaver entity.      | 3.0       |

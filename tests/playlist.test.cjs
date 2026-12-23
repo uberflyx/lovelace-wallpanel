@@ -68,6 +68,7 @@ function harness(playlist, options = {}) {
 		"removeAttribute",
 		"updateStyle",
 		"createInfoBoxContent",
+		"waitForContent",
 		"setupScreensaver",
 		"setScreensaverEntityState",
 		"wake",

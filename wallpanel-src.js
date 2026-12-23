@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.31";
+const version = "4.70.0-uberflyx.32";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -31,6 +31,7 @@ const defaultConfig = {
 	start_when_opened: false,
 	only_this_page: false, // Only for the WallPanel card
 	return_from_other_pages: false,
+	state_update_interval: 0,
 	fade_in_time: 3.0,
 	fade_out_time_motion_detected: 1.0,
 	fade_out_time_screensaver_entity: 3.0,
@@ -1914,6 +1915,9 @@ function exitFullscreen() {
 	}
 }
 
+// The longest time that the start of the screensaver waits for its cards, in milliseconds.
+const maxContentWaitTime = 1000;
+
 function initWallpanel() {
 	const HuiViewContainer = customElements.get("hui-view-container");
 	const HuiView = customElements.get("hui-view");
@@ -2752,6 +2756,31 @@ function initWallpanel() {
 			}
 		}
 
+		removeInfoBoxContent() {
+			this.infoBoxContent.innerHTML = "";
+			this.bottomCardContainer.textContent = "";
+			this.__badges = [];
+			this.__cards = [];
+			this.__views = [];
+			this.energyCollectionUpdateEnabled = false;
+
+			this.shadowRoot.querySelectorAll(".wp-card").forEach((card) => {
+				card.parentElement.removeChild(card);
+			});
+		}
+
+		// Waits until the cards are complete, so nothing moves while the screensaver fades in.
+		async waitForContent() {
+			if (!this.__cards.length) return;
+			const waitUntil = Date.now() + maxContentWaitTime;
+			do {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			} while (
+				Date.now() < waitUntil &&
+				Array.from(this.shadowRoot.querySelectorAll(weatherCardType)).some((card) => card.isLoading)
+			);
+		}
+
 		createInfoBoxContent() {
 			logger.debug("Creating info box content");
 			this.updateInfoContainerVisibility();
@@ -2761,15 +2790,7 @@ function initWallpanel() {
 			}
 			this.lovelace = haPanelLovelace.lovelace || haPanelLovelace.__lovelace;
 			this.infoBoxContentCreatedDate = new Date();
-			this.infoBoxContent.innerHTML = "";
-			this.__badges = [];
-			this.__cards = [];
-			this.__views = [];
-			this.energyCollectionUpdateEnabled = false;
-
-			this.shadowRoot.querySelectorAll(".wp-card").forEach((card) => {
-				card.parentElement.removeChild(card);
-			});
+			this.removeInfoBoxContent();
 
 			if (config.badges && config.badges.length > 0) {
 				const div = document.createElement("div");
@@ -5983,7 +6004,12 @@ function initWallpanel() {
 			this.mediaTimeElapsedBeforePause = 0;
 			this.pauseIndicator.style.display = "none";
 
-			this.createInfoBoxContent();
+			// The content was created by updateConfig() above. The first playlist item can change it.
+			if (this.isPlaylistActive()) this.createInfoBoxContent();
+			await this.waitForContent();
+			if (!this.screensaverRunning() || this.screensaverSessionId !== screensaverSessionId) {
+				return;
+			}
 			show();
 
 			this.setScreensaverEntityState();
@@ -6013,8 +6039,8 @@ function initWallpanel() {
 			return Boolean(this.screensaverStartedAt) && this.screensaverStartedAt > 0;
 		}
 
-		// A stopped screensaver is taken out of the page, so the browser spends no layout, paint
-		// or animation work on it while the dashboard is used.
+		// A stopped screensaver is taken out of the page and its cards are removed, so the browser
+		// spends no work on it while the dashboard is used. The next start creates new cards.
 		sleep() {
 			if (this.sleepTimeout) {
 				clearTimeout(this.sleepTimeout);
@@ -6022,6 +6048,8 @@ function initWallpanel() {
 			}
 			this.asleep = true;
 			this.style.display = "none";
+			// Before the first start there is no content yet
+			if (this.infoBoxContent) this.removeInfoBoxContent();
 		}
 
 		wake() {
@@ -7192,6 +7220,72 @@ function waitForEnv(callback, startTime = null, keepWaiting = false) {
 	callback();
 }
 
+// How long after a touch the controls are updated without delay, in milliseconds.
+const controlUpdateTime = 5000;
+
+// Returns whether anything other than a sensor has changed, such as a light or a media player.
+function hasControlChanged(oldStates, states) {
+	for (const entityId in states) {
+		if (states[entityId] !== oldStates[entityId] && !entityId.startsWith("sensor.")) return true;
+	}
+	return false;
+}
+
+// Home Assistant updates the whole page for every state change. With busy sensors a slow wall
+// panel is always behind, so state_update_interval combines the changes of that time into one
+// update. After a touch, the controls are still updated immediately.
+function limitStateUpdates() {
+	if (typeof elHass._updateHass !== "function") {
+		logger.debug("State updates cannot be limited with this version of Home Assistant");
+		return;
+	}
+	const updateHass = elHass._updateHass;
+	let pending = null;
+	let timer = null;
+	let lastUpdate = -Infinity;
+	let lastTouch = -Infinity;
+
+	const applyPending = () => {
+		clearTimeout(timer);
+		timer = null;
+		if (!pending) return;
+		const update = pending;
+		pending = null;
+		lastUpdate = performance.now();
+		updateHass.call(elHass, update);
+	};
+	const isUrgent = () =>
+		performance.now() - lastTouch < controlUpdateTime && hasControlChanged(elHass.hass.states, pending.states);
+
+	elHass._updateHass = (update) => {
+		if (!update.states || Object.keys(update).length > 1 || !elHass.hass) {
+			// These updates are rare. One with states is newer than what is waiting.
+			if (update.states) pending = null;
+			updateHass.call(elHass, update);
+			return;
+		}
+		// Always contains all states, so only the last one is needed
+		pending = update;
+		const interval = config.enabled ? config.state_update_interval * 1000 : 0;
+		const waitTime = lastUpdate + interval - performance.now();
+		if (!(waitTime > 0) || isUrgent()) {
+			applyPending();
+		} else if (!timer) {
+			timer = setTimeout(applyPending, waitTime);
+		}
+	};
+	for (const eventType of ["touchstart", "mousedown", "keydown"]) {
+		window.addEventListener(
+			eventType,
+			() => {
+				lastTouch = performance.now();
+				if (pending && isUrgent()) applyPending();
+			},
+			{ capture: true, passive: true }
+		);
+	}
+}
+
 function startup() {
 	const hassUser = (elHass.hass || elHass.__hass).user;
 	userId = hassUser.id;
@@ -7201,6 +7295,7 @@ function startup() {
 
 	updateConfig();
 	initWallpanel();
+	limitStateUpdates();
 
 	window.addEventListener("location-changed", (event) => {
 		let url = null;
@@ -7602,6 +7697,21 @@ function createWeatherElement(className, icon, text) {
 	return element;
 }
 
+// Returns whether something that a card shows may have changed: one of its entities, the
+// language, or the minute for texts that depend on the time. The other updates of Home
+// Assistant can be ignored, there are many of them every second.
+function haveCardInputsChanged(card, hass, entityIds) {
+	const inputs = [
+		Math.floor(Date.now() / 60000),
+		hass.locale,
+		hass.formatEntityState,
+		...entityIds.map((entityId) => hass.states[entityId])
+	];
+	const changed = !card.inputs || inputs.some((input, i) => input !== card.inputs[i]);
+	card.inputs = inputs;
+	return changed;
+}
+
 // Shows the current weather of any weather entity. With the option "detailed" it adds the
 // high and low of the day and the time of the next rain, snow or storm.
 class WallpanelWeatherCard extends HTMLElement {
@@ -7661,8 +7771,17 @@ class WallpanelWeatherCard extends HTMLElement {
 
 	set hass(hass) {
 		this._hass = hass;
+		if (!this.cardConfig) return;
+		const { entity, temperature_entity, humidity_entity, uv_entity, nowcast_entity } = this.cardConfig;
+		const entityIds = [entity, temperature_entity, humidity_entity, uv_entity, nowcast_entity, "sun.sun"];
+		if (!haveCardInputsChanged(this, hass, entityIds)) return;
 		this.updateSubscriptions();
 		this.render();
+	}
+
+	// Whether a forecast that the card shows has not arrived yet.
+	get isLoading() {
+		return this.missingForecasts > 0;
 	}
 
 	connectedCallback() {
@@ -7703,12 +7822,15 @@ class WallpanelWeatherCard extends HTMLElement {
 		}
 		this.subscriptions = [];
 		this.forecasts = {};
+		this.missingForecasts = 0;
 		if (!wanted) return;
 		for (const [type, feature] of Object.entries(weatherForecastFeatures)) {
 			if (!(features & feature)) continue;
+			this.missingForecasts++;
 			const subscription = this._hass.connection.subscribeMessage(
 				(message) => {
 					if (this.subscribed !== wanted) return;
+					if (!this.forecasts[type]) this.missingForecasts--;
 					this.forecasts[type] = message.forecast || [];
 					this.render();
 				},
@@ -7983,7 +8105,9 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 
 	set hass(hass) {
 		this._hass = hass;
-		this.render();
+		if (!this.cardConfig) return;
+		const { entity_1, entity_2 } = this.cardConfig;
+		if (haveCardInputsChanged(this, hass, [entity_1, entity_2, "sun.sun"])) this.render();
 	}
 
 	connectedCallback() {
@@ -8123,6 +8247,11 @@ const cardEditorFields = {
 	},
 	name: { label: "Button name", selector: { text: {} } },
 	icon: { label: "Button icon", selector: { icon: { placeholder: "mdi:tablet-dashboard" } } },
+	state_update_interval: {
+		label: "Update sensors at most every",
+		helper: "Makes slow wall panels react faster to a touch. 0 shows every change immediately.",
+		selector: { number: { min: 0, max: 60, step: 0.5, mode: "box", unit_of_measurement: "seconds" } }
+	},
 	pin: {
 		label: "PIN",
 		helper: "4 to 12 digits. Leave empty for no lock.",
@@ -8246,6 +8375,7 @@ const plainCardOptions = [
 	"only_visible_while_editing",
 	"name",
 	"icon",
+	"state_update_interval",
 	"display_time",
 	"info_shift",
 	"black_screen_at_night",

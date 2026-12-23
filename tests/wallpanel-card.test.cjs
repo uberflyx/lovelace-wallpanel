@@ -590,11 +590,9 @@ test("a nowcast gives the time of the next rain more precisely", () => {
 			"The hourly forecast tells when rain that goes on after the nowcast ends"
 		);
 		assert.equal(
-			createWeatherCard(
-				{ detailed: true, nowcast_entity: "sensor.nowcast" },
-				nowcast([segment(-10, 40, "rain", 70)]),
-				{ hourly: hours(["rainy", 2], ["rainy", 2]) }
-			).rows()[2],
+			createWeatherCard({ detailed: true, nowcast_entity: "sensor.nowcast" }, nowcast([segment(-10, 40, "rain", 70)]), {
+				hourly: hours(["rainy", 2], ["rainy", 2])
+			}).rows()[2],
 			"[weather-rainy] Rain",
 			"Rain without a known end is shown without a time"
 		);
@@ -728,14 +726,18 @@ test("scene buttons show the chosen scenes and scripts at the chosen time of day
 	assert.deepEqual(getSceneButtons(hass("above_horizon"), cardConfig), [
 		{ entityId: "scene.evening", name: "Evening", icon: "mdi:sofa" }
 	]);
-	assert.deepEqual(getSceneButtons(hass("below_horizon"), cardConfig).map(({ entityId }) => entityId), [
-		"scene.evening",
-		"script.goodnight"
-	]);
+	assert.deepEqual(
+		getSceneButtons(hass("below_horizon"), cardConfig).map(({ entityId }) => entityId),
+		["scene.evening", "script.goodnight"]
+	);
 	assert.equal(getSceneButtons(hass("below_horizon"), cardConfig)[1].icon, "mdi:script-text-play");
 	assert.deepEqual(getSceneButtons(hass("below_horizon"), { entity_1: "scene.evening", show_1: "light" }), []);
 	assert.deepEqual(getSceneButtons(hass("above_horizon"), { entity_1: "scene.missing" }), []);
-	const named = getSceneButtons(hass("above_horizon"), { entity_1: "scene.evening", name_1: "Relax", icon_1: "mdi:tea" });
+	const named = getSceneButtons(hass("above_horizon"), {
+		entity_1: "scene.evening",
+		name_1: "Relax",
+		icon_1: "mdi:tea"
+	});
 	assert.deepEqual(named, [{ entityId: "scene.evening", name: "Relax", icon: "mdi:tea" }]);
 });
 
@@ -748,13 +750,20 @@ test("the editor puts the scene buttons below the clock, above the weather", () 
 	assert.deepEqual(config.cards, [clock, { type: sceneType, entity_1: "scene.evening" }, weather]);
 	assert.equal(readSettings(config).scene_1_show, "always");
 	config = edit(config, { scene_2: "scene.goodnight", scene_2_show: "dark" });
-	assert.deepEqual(config.cards[1], { type: sceneType, entity_1: "scene.evening", entity_2: "scene.goodnight", show_2: "dark" });
+	assert.deepEqual(config.cards[1], {
+		type: sceneType,
+		entity_1: "scene.evening",
+		entity_2: "scene.goodnight",
+		show_2: "dark"
+	});
 	assert.equal(readSettings(config).scene_2_show, "dark");
 	config = edit(config, { scene_1: "" });
 	assert.deepEqual(config.cards[1], { type: sceneType, entity_2: "scene.goodnight", show_2: "dark" });
 	config = edit(config, { scene_2: undefined });
 	assert.deepEqual(config.cards, [clock, weather], "The card is removed without scenes");
-	assert.deepEqual(edit({ type }, { scene_1: "scene.evening" }).cards, [{ type: sceneType, entity_1: "scene.evening" }]);
+	assert.deepEqual(edit({ type }, { scene_1: "scene.evening" }).cards, [
+		{ type: sceneType, entity_1: "scene.evening" }
+	]);
 	const { editor, change } = createEditor({ type });
 	const fields = () => editor.form.schema.map(({ name }) => name);
 	assert.ok(fields().includes("scene_1") && !fields().includes("scene_1_show"));
@@ -785,7 +794,10 @@ test("the scene buttons can sit against the bottom of the screen", () => {
 	assert.ok(fields().includes("scene_position"));
 	const form = WallpanelSceneButtonsCard.getConfigForm();
 	const position = form.schema.find(({ name }) => name === "position");
-	assert.deepEqual(position.selector.select.options.map(({ value }) => value), ["clock", "bottom"]);
+	assert.deepEqual(
+		position.selector.select.options.map(({ value }) => value),
+		["clock", "bottom"]
+	);
 	assert.equal(form.computeLabel(position), "Position on the idle screen");
 	assert.equal(form.computeLabel({ name: "entity_2" }), "Button 2");
 });
@@ -820,4 +832,43 @@ test("a scene button starts its scene and shows that it did", async () => {
 	card.hass = { states: { "sun.sun": { state: "above_horizon" } }, callService: async () => {} };
 	assert.equal(card.hidden, true);
 	assert.equal(container.style.display, "none", "Without buttons the card takes no space on the idle screen");
+});
+
+test("the weather and scene cards only react to their own entities", () => {
+	const realNow = Date.now;
+	let time = now;
+	Date.now = () => time;
+	try {
+		const { card, hass, rows } = createWeatherCard(
+			{ temperature_entity: "sensor.outside" },
+			{ "sensor.outside": { state: "20" } }
+		);
+		const scenes = new WallpanelSceneButtonsCard();
+		scenes.setConfig({ entity_1: "scene.night" });
+		let renders = 0;
+		for (const element of [card, scenes]) {
+			const render = element.render;
+			element.render = function () {
+				renders++;
+				render.call(this);
+			};
+		}
+		const update = (states) => {
+			hass.states = { ...hass.states, ...states };
+			renders = 0;
+			card.hass = { ...hass };
+			scenes.hass = { ...hass };
+			return renders;
+		};
+		assert.equal(update({ "scene.night": { attributes: {} } }), 1);
+		assert.equal(update({ "sensor.battery": { state: "1" } }), 0, "Other entities are ignored");
+		assert.equal(update({ "sensor.outside": { state: "25.2" } }), 1);
+		assert.equal(rows()[0], "[weather-sunny] 25°");
+		assert.equal(update({ "sun.sun": { state: "below_horizon" } }), 2);
+		time += 60000;
+		assert.equal(update({}), 2, "Texts that depend on the time are updated every minute");
+		assert.equal(update({}), 0);
+	} finally {
+		Date.now = realNow;
+	}
 });

@@ -32,6 +32,7 @@ ha.hass = {
   callService: async (domain, service, data) => { serviceCalls.push(domain + "." + service); }
 };
 ha.provideHass = () => {};
+ha._updateHass = (update) => { ha.hass = { ...ha.hass, ...update }; };
 const main = document.createElement("home-assistant-main");
 ha.attachShadow({ mode: "open" }).appendChild(main);
 const panelLovelace = document.createElement("ha-panel-lovelace");
@@ -341,6 +342,45 @@ test("a stopped screensaver leaves the page and comes back on the next start", {
   await wallpanel.startScreensaver();
   await wait(500);
   check(display() !== "none" && wallpanel.screensaverRunning(), "A quick restart cancels going to sleep");
+`
+	]);
+});
+
+test("the cards only exist while the screensaver is shown", { skip }, () => {
+	runPhases([
+		{ fade_in_time: 0, fade_out_time_interaction: 0.1, cards: [{ type: "slow" }] },
+		`
+  let visibleWhileLoading = false;
+  wallpanel.createCardElement = () => {
+    const card = document.createElement("wallpanel-weather-card");
+    Object.defineProperty(card, "isLoading", { get: () => {
+      if (wallpanel.style.visibility === "visible") visibleWhileLoading = true;
+      return performance.now() < loadedAt;
+    } });
+    return card;
+  };
+  let loadedAt = performance.now() + 300;
+  const cards = () => wallpanel.shadowRoot.querySelectorAll(".wp-card").length;
+  check(cards() === 0, "There are no cards before the first start");
+  await wallpanel.startScreensaver();
+  check(performance.now() >= loadedAt && !visibleWhileLoading, "It is shown once its cards are complete");
+  check(cards() === 1 && wallpanel.style.visibility === "visible", "It is shown with its card");
+  wallpanel.stopScreensaver(0.1);
+  check(cards() === 1, "The card stays while fading out");
+  await wait(300);
+  check(cards() === 0 && wallpanel.__cards.length === 0, "The card is removed after the fade-out");
+  loadedAt = Infinity;
+  const startedAt = performance.now();
+  await wallpanel.startScreensaver();
+  const waited = performance.now() - startedAt;
+  check(waited > 900 && waited < 2000 && locked(), "A card that never completes does not hold it back for long");
+  wallpanel.stopScreensaver();
+  await wait(100);
+  const start = wallpanel.startScreensaver();
+  await wait(100);
+  wallpanel.stopScreensaver();
+  await start;
+  check(wallpanel.style.visibility === "hidden", "A stop while waiting is respected");
 `
 	]);
 });

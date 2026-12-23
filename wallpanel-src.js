@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.35";
+const version = "4.70.0-uberflyx.36";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8417,8 +8417,10 @@ function getPowerView(hass, cardConfig) {
 		const max = Number(cardConfig[`max_${i}`]) || (isWatt ? 10000 : unit === "kW" ? 10 : 100);
 		const share = isNaN(value) ? 0 : Math.min(Math.abs(value) / max, 1);
 		const shown = isWatt ? value / 1000 : value;
-		const rounded = Number(shown.toFixed(unit === "%" ? 0 : 1));
-		const text = isNaN(value) ? "–" : rounded ? rounded.toFixed(unit === "%" ? 0 : 1) : "0";
+		// Large values have no decimal, so that they fit in their column
+		const decimals = unit === "%" || Math.abs(shown) >= 9.95 ? 0 : 1;
+		const rounded = Number(shown.toFixed(decimals));
+		const text = isNaN(value) ? "–" : rounded ? rounded.toFixed(decimals) : "0";
 		const color = cardConfig[`color_${i}`] || "less_is_greener";
 		const levels = {
 			// Starts at orange, a little solar power is no reason for an alarming red

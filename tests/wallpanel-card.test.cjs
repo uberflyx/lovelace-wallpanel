@@ -935,7 +935,7 @@ test("the power card shows kilowatts, names and the share of the maximum", () =>
 		[
 			["0", true, 0],
 			["–", true, 0],
-			["-15.0", false, 100]
+			["-15", false, 100]
 		]
 	);
 	assert.equal(getPowerView(createPowerHass("1", "1", "1", "unknown"), powerConfig).battery, null);

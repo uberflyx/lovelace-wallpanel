@@ -25,6 +25,9 @@ class Element {
 	setAttribute(name, value) {
 		this.attributes[name] = value;
 	}
+	removeAttribute(name) {
+		delete this.attributes[name];
+	}
 	attachShadow() {
 		this.shadowRoot = new Element();
 		return this.shadowRoot;
@@ -53,6 +56,8 @@ const {
 	WallpanelWeatherCard,
 	WallpanelSceneButtonsCard,
 	WallpanelPowerCard,
+	WallpanelMusicCard,
+	getMusicView,
 	getPowerView,
 	getSceneButtons,
 	readSettings,
@@ -82,6 +87,8 @@ const {
 			WallpanelWeatherCard,
 			WallpanelSceneButtonsCard,
 			WallpanelPowerCard,
+			WallpanelMusicCard,
+			getMusicView,
 			getPowerView,
 			getSceneButtons,
 			readSettings,
@@ -95,7 +102,14 @@ const {
 			isBottomSceneButtonsCard,
 			isNearSignal
 		};`
-)(Element, { createElement: () => new Element() }, { debug() {} }, { width: 480, height: 320 }, 1.5, wallpanel);
+)(
+	Element,
+	{ createElement: () => new Element() },
+	{ debug() {}, error() {} },
+	{ width: 480, height: 320 },
+	1.5,
+	wallpanel
+);
 
 const type = "custom:wallpanel-card";
 function edit(cardConfig, changes) {
@@ -957,6 +971,114 @@ test("more solar power and charge are greener, more power from the grid is redde
 	assert.equal(getHue(views[0].battery.color), 0);
 	const fixed = getPowerView(createPowerHass("1", "1", "1", "1"), { ...powerConfig, color_2: "#2196f3" });
 	assert.equal(fixed.values[1].color, "#2196f3");
+});
+
+const createMusicHass = (state, attributes = {}, callService = async () => {}) => ({
+	hassUrl: (url) => `http://ha.local${url}`,
+	callService,
+	states: {
+		"media_player.hifi": {
+			state,
+			last_changed: new Date().toISOString(),
+			attributes: {
+				media_title: "Song",
+				media_artist: "Artist",
+				entity_picture: "http://player.local/cover.jpg",
+				entity_picture_local: "/api/cover",
+				volume_level: 0.47,
+				supported_features: 4 + 32,
+				...attributes
+			}
+		}
+	}
+});
+
+test("the music is shown while it plays and for a while after a pause", () => {
+	const now = Date.now();
+	const minute = 60000;
+	const view = (state, attributes, playedAt) =>
+		getMusicView(createMusicHass(state, attributes), "media_player.hifi", now, playedAt);
+	assert.deepEqual(view("playing"), {
+		title: "Song",
+		artist: "Artist",
+		picture: "http://ha.local/api/cover",
+		isPlaying: true,
+		hasNext: true,
+		volume: 47
+	});
+	assert.equal(view("paused").isPlaying, false);
+	assert.equal(view("paused", {}, now - 11 * minute), null, "Music that was paused long ago is over");
+	assert.equal(view("idle"), null, "A player that was idle all along has no music");
+	assert.equal(view("idle", {}, now - minute).isPlaying, false, "A player can be idle soon after a pause");
+	assert.equal(view("idle", {}, now - 11 * minute), null);
+	assert.equal(view("idle", { media_title: undefined }, now - minute), null);
+	for (const state of ["off", "standby", "unavailable", "unknown"]) assert.equal(view(state, {}, now), null);
+	assert.equal(getMusicView({ states: {} }, "media_player.hifi", now, now), null);
+	const simple = view("playing", { supported_features: 1, media_title: undefined, friendly_name: "HiFi" });
+	assert.deepEqual([simple.title, simple.hasNext, simple.volume], ["HiFi", false, null]);
+});
+
+test("the music controls answer at once and send quick volume touches as one change", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const calls = [];
+	const callService = async (domain, service, data) => calls.push([service, data]);
+	const entity_id = "media_player.hifi";
+	const card = new WallpanelMusicCard();
+	card.setConfig({ entity: entity_id });
+	card.hass = createMusicHass("off", {}, callService);
+	assert.ok(card.hidden && !card.shadowRoot, "Without music there is no card");
+	card.hass = createMusicHass("playing", {}, callService);
+	const { play, next, level, volume, title } = card.elements;
+	const press = (button) => button.listeners.click();
+	const [quieter, , louder] = volume.children;
+	assert.equal(card.hidden, false);
+	assert.deepEqual([title.children[0], level.children[0]], ["Song", "47"]);
+	press(play);
+	assert.equal(play.children[0].attributes.icon, "mdi:play");
+	press(next);
+	assert.deepEqual(calls.splice(0), [
+		["media_pause", { entity_id }],
+		["media_next_track", { entity_id }]
+	]);
+	press(louder);
+	press(louder);
+	press(quieter);
+	press(louder);
+	assert.equal(level.children[0], "57");
+	assert.equal(calls.length, 0);
+	t.mock.timers.tick(300);
+	assert.deepEqual(calls.splice(0), [["volume_set", { entity_id, volume_level: 0.57 }]]);
+	t.mock.timers.tick(4000);
+	assert.equal(level.children[0], "47", "Without an answer the card shows the state of the player again");
+	assert.equal(play.children[0].attributes.icon, "mdi:pause");
+	card.hass = createMusicHass("playing", { volume_level: 0.98 }, callService);
+	press(louder);
+	assert.equal(level.children[0], "100");
+});
+
+test("a music control that fails turns red and takes its change back", async () => {
+	const card = new WallpanelMusicCard();
+	card.setConfig({ entity: "media_player.hifi" });
+	card.hass = createMusicHass("playing", {}, async () => {
+		throw new Error("No connection");
+	});
+	const { play } = card.elements;
+	play.listeners.click();
+	assert.equal(play.children[0].attributes.icon, "mdi:play");
+	await settle();
+	assert.equal(play.children[0].attributes.icon, "mdi:pause");
+	assert.ok(play.classList.contains("failed"));
+});
+
+test("the editor adds, changes and removes the music card", () => {
+	const weather = { type: "custom:wallpanel-weather-card", entity: "weather.home" };
+	const music = (entity) => ({ type: "custom:wallpanel-music-card", entity });
+	let config = edit({ type, cards: [weather] }, { music: "media_player.hifi" });
+	assert.deepEqual(config.cards, [weather, music("media_player.hifi")]);
+	assert.equal(readSettings(config).music, "media_player.hifi");
+	config = edit(config, { music: "media_player.patio" });
+	assert.deepEqual(config.cards, [weather, music("media_player.patio")]);
+	assert.deepEqual(edit(config, { music: undefined }).cards, [weather]);
 });
 
 test("the power card draws the battery as a dashed line", () => {

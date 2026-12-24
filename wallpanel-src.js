@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.36";
+const version = "4.70.0-uberflyx.37";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -6506,7 +6506,7 @@ function initWallpanel() {
 				return;
 			}
 
-			// A scene button starts its scene without leaving the idle screen or unlocking it
+			// Scene buttons and music controls work without leaving the idle screen or unlocking it
 			if (evt.composedPath?.().some((element) => element.dataset?.wallpanelAction)) return;
 
 			const isKeyboardClick = evt.type === "click" && evt.detail === 0;
@@ -8305,6 +8305,406 @@ function setSceneButtonsCard(cards, buttons, position) {
 	return [...cards.slice(0, index), change({ type: `custom:${sceneButtonsCardType}` }), ...cards.slice(index)];
 }
 
+const musicCardType = "wallpanel-music-card";
+// Features of a media player, as Home Assistant numbers them.
+const musicFeatures = { volume: 4, next: 32 };
+// How much a touch on quieter or louder changes the volume, in percent.
+const musicVolumeStep = 5;
+// Quick touches on quieter and louder are sent as one change, after this time in milliseconds.
+const musicVolumeDelay = 300;
+// How long a touch is shown before the player has to confirm it, in milliseconds.
+const musicFeedbackTime = 4000;
+// Paused music is taken off the screen after this time in milliseconds.
+const musicPausedTime = 10 * 60 * 1000;
+const musicCardStyles = `
+	:host {
+		display: block;
+		font-size: 16px;
+		color: var(--primary-text-color);
+		animation: appear 0.5s ease-out;
+	}
+	:host([hidden]) {
+		display: none;
+	}
+	@keyframes appear {
+		from {
+			opacity: 0;
+		}
+	}
+	.music {
+		display: flex;
+		gap: 0.75em;
+		max-width: 30em;
+		margin: 0 auto;
+	}
+	.art {
+		position: relative;
+		display: flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 5.25em;
+		height: 5.25em;
+		overflow: hidden;
+		border-radius: 0.6em;
+		background: rgba(255, 255, 255, 0.1);
+	}
+	.art ha-icon {
+		--mdc-icon-size: 2em;
+		display: flex;
+		opacity: 0.5;
+	}
+	.art img {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		opacity: 0;
+	}
+	.art img.loaded {
+		opacity: 1;
+		transition: opacity 0.4s ease-out;
+	}
+	.side {
+		display: flex;
+		flex: 1 1 0;
+		flex-direction: column;
+		justify-content: space-between;
+		min-width: 0;
+	}
+	.title,
+	.artist {
+		overflow: hidden;
+		line-height: 1.2;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.title {
+		font-size: 0.9em;
+		font-weight: 500;
+	}
+	.artist {
+		font-size: 0.75em;
+		opacity: 0.65;
+	}
+	/* The idle screen ignores touches on its cards, the controls are the exception. The whole row
+	   takes touches, so that one that just misses a button does not ask for the PIN. */
+	.controls {
+		display: flex;
+		gap: 0.5em;
+		pointer-events: auto;
+	}
+	.volume {
+		display: flex;
+		align-items: center;
+		margin-left: auto;
+	}
+	.controls button,
+	.volume {
+		box-sizing: border-box;
+		height: 2.5em;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 0.85em;
+		background: rgba(255, 255, 255, 0.1);
+	}
+	button {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 3.1em;
+		padding: 0;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition: transform 0.14s ease-out;
+	}
+	.volume button {
+		width: 2.9em;
+		border-color: transparent;
+		background: none;
+	}
+	/* A layer that lights up a button when it is pressed, and is red when it failed */
+	button::before {
+		content: "";
+		position: absolute;
+		top: -1px;
+		right: -1px;
+		bottom: -1px;
+		left: -1px;
+		border-radius: inherit;
+		background: rgba(255, 255, 255, 0.2);
+		opacity: 0;
+		transition: opacity 0.3s ease-out;
+	}
+	/* The buttons are low, touches just above and below them count as well */
+	button::after {
+		content: "";
+		position: absolute;
+		top: -0.35em;
+		right: 0;
+		bottom: -0.5em;
+		left: 0;
+	}
+	button:active {
+		transform: scale(0.94);
+		transition-duration: 0.08s;
+	}
+	button:active::before,
+	button.failed::before {
+		opacity: 1;
+		transition-duration: 0.05s;
+	}
+	button.failed::before {
+		background: rgba(219, 68, 55, 0.5);
+	}
+	button:focus-visible {
+		outline: 2px solid var(--primary-color);
+		outline-offset: 2px;
+	}
+	button ha-icon {
+		--mdc-icon-size: 1.5em;
+		display: flex;
+	}
+	.volume ha-icon {
+		--mdc-icon-size: 1.25em;
+	}
+	.level {
+		min-width: 1.7em;
+		font-size: 0.8em;
+		font-weight: 500;
+		text-align: center;
+		opacity: 0.8;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		:host {
+			animation: none;
+		}
+		button,
+		button::before,
+		.art img.loaded {
+			transition: none;
+		}
+		button:active {
+			transform: none;
+		}
+	}
+`;
+
+function isMusicPlaying(state) {
+	return ["playing", "buffering"].includes(state?.state);
+}
+
+// Returns what the music card shows, or null while there is no music. Paused music stays for a
+// while, so that it can go on. Some players are idle soon after a pause, which only counts as a
+// pause when the card saw them play. The time at which it last did is playedAt.
+function getMusicView(hass, entityId, now, playedAt) {
+	const state = hass.states[entityId];
+	const isPlaying = isMusicPlaying(state);
+	if (!isPlaying) {
+		const isPaused = state?.state === "paused" || (state?.state === "idle" && playedAt && state.attributes.media_title);
+		if (!isPaused || now - (playedAt || Date.parse(state.last_changed)) >= musicPausedTime) return null;
+	}
+	const { attributes } = state;
+	const features = attributes.supported_features || 0;
+	const hasVolume = Boolean(features & musicFeatures.volume) && isNumber(attributes.volume_level);
+	// The local address also works where the one of the player does not, such as away from home
+	const picture = attributes.entity_picture_local || attributes.entity_picture || "";
+	return {
+		title: attributes.media_title || attributes.friendly_name || entityId,
+		artist: attributes.media_artist || attributes.media_album_name || "",
+		picture: picture && hass.hassUrl ? hass.hassUrl(picture) : picture,
+		isPlaying,
+		hasNext: Boolean(features & musicFeatures.next),
+		volume: hasVolume ? Math.round(attributes.volume_level * 100) : null
+	};
+}
+
+// Shows the music that a media player plays, with buttons for play and pause, the next song and
+// the volume. On the idle screen they can be used without leaving it, also while it is locked
+// with a PIN. Without music the card takes no space.
+class WallpanelMusicCard extends HTMLElement {
+	static getStubConfig(hass) {
+		return { entity: Object.keys(hass.states).find((entityId) => entityId.startsWith("media_player.")) || "" };
+	}
+
+	static getConfigForm() {
+		return {
+			schema: [{ name: "entity", required: true, selector: { entity: { domain: "media_player" } } }],
+			computeLabel: () => "Media player"
+		};
+	}
+
+	constructor() {
+		super();
+		// What the last touches asked for, shown until the player had time to follow
+		this.expected = {};
+	}
+
+	setConfig(cardConfig) {
+		if (!cardConfig.entity) throw new Error("Choose a media player");
+		this.cardConfig = cardConfig;
+		this.update();
+	}
+
+	set hass(hass) {
+		this._hass = hass;
+		if (this.cardConfig && haveCardInputsChanged(this, hass, [this.cardConfig.entity])) this.update();
+	}
+
+	connectedCallback() {
+		this.update();
+	}
+
+	// Creates the elements once. Later only what changed is written, so a button that is being
+	// pressed is not replaced.
+	createElements() {
+		this.attachShadow({ mode: "open" });
+		const createElement = (className, ...children) => {
+			const element = document.createElement("div");
+			element.className = className;
+			element.append(...children);
+			return element;
+		};
+		const createButton = (icon, label, run) => {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.append(createWeatherIcon(icon));
+			button.setAttribute("aria-label", label);
+			button.addEventListener("click", () => run(button));
+			return button;
+		};
+		const image = document.createElement("img");
+		image.setAttribute("alt", "");
+		image.addEventListener("load", () => image.classList.add("loaded"));
+		const elements = {
+			image,
+			title: createElement("title"),
+			artist: createElement("artist"),
+			play: createButton("mdi:pause", "Pause", (button) => this.playOrPause(button)),
+			next: createButton("mdi:skip-next", "Next song", (button) => this.callService(button, "media_next_track")),
+			level: createElement("level")
+		};
+		elements.volume = createElement(
+			"volume",
+			createButton("mdi:minus", "Quieter", (button) => this.changeVolume(button, -musicVolumeStep)),
+			elements.level,
+			createButton("mdi:plus", "Louder", (button) => this.changeVolume(button, musicVolumeStep))
+		);
+		const controls = createElement("controls", elements.play, elements.next, elements.volume);
+		controls.dataset.wallpanelAction = "music";
+		const style = document.createElement("style");
+		style.textContent = musicCardStyles;
+		this.shadowRoot.append(
+			style,
+			createElement(
+				"music",
+				createElement("art", createWeatherIcon("mdi:music"), image),
+				createElement("side", createElement("song", elements.title, elements.artist), controls)
+			)
+		);
+		this.elements = elements;
+	}
+
+	update() {
+		if (!this.cardConfig || !this._hass) return;
+		const { entity } = this.cardConfig;
+		if (isMusicPlaying(this._hass.states[entity])) this.playedAt = Date.now();
+		const view = getMusicView(this._hass, entity, Date.now(), this.playedAt);
+		// Without music the card takes no space, also not its container on the idle screen
+		this.hidden = !view;
+		if (this.parentElement?.classList.contains("wp-card")) this.parentElement.style.display = view ? "" : "none";
+		const shown = view && { ...view, ...this.expected };
+		const previous = this.shown || {};
+		this.shown = shown;
+		if (!shown) return;
+		if (!this.elements) this.createElements();
+		const { image, title, artist, play, next, volume, level } = this.elements;
+		const change = (key, write) => {
+			if (shown[key] !== previous[key]) write(shown[key]);
+		};
+		change("title", (text) => (title.textContent = text));
+		change("artist", (text) => (artist.textContent = text));
+		change("picture", (picture) => {
+			image.classList.remove("loaded");
+			if (picture) image.setAttribute("src", picture);
+			else image.removeAttribute("src");
+		});
+		change("isPlaying", (isPlaying) => {
+			play.children[0].setAttribute("icon", isPlaying ? "mdi:pause" : "mdi:play");
+			play.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+		});
+		change("hasNext", (hasNext) => (next.style.display = hasNext ? "" : "none"));
+		change("volume", (percent) => {
+			volume.style.display = percent === null ? "none" : "";
+			level.textContent = `${percent}`;
+		});
+	}
+
+	// Shows what a touch asked for right away, the player can take a second to follow.
+	expect(values) {
+		this.expected = { ...this.expected, ...values };
+		clearTimeout(this.expectedTimeout);
+		this.expectedTimeout = setTimeout(() => this.forgetExpected(), musicFeedbackTime);
+		this.update();
+	}
+
+	forgetExpected() {
+		clearTimeout(this.expectedTimeout);
+		this.expected = {};
+		this.update();
+	}
+
+	playOrPause(button) {
+		if (!this.shown) return;
+		const { isPlaying } = this.shown;
+		this.expect({ isPlaying: !isPlaying });
+		this.callService(button, isPlaying ? "media_pause" : "media_play");
+	}
+
+	changeVolume(button, change) {
+		if (!isNumber(this.shown?.volume)) return;
+		const volume = Math.min(Math.max(this.shown.volume + change, 0), 100);
+		this.expect({ volume });
+		clearTimeout(this.volumeTimeout);
+		this.volumeTimeout = setTimeout(
+			() => this.callService(button, "volume_set", { volume_level: volume / 100 }),
+			musicVolumeDelay
+		);
+	}
+
+	async callService(button, service, data = {}) {
+		const { entity } = this.cardConfig;
+		try {
+			await this._hass.callService("media_player", service, { entity_id: entity, ...data });
+		} catch (error) {
+			logger.error(`Failed to call ${service} for ${entity}:`, error);
+			this.forgetExpected();
+			button.classList.add("failed");
+			setTimeout(() => button.classList.remove("failed"), sceneButtonFeedbackTime);
+		}
+	}
+
+	getCardSize() {
+		return 2;
+	}
+
+	getGridOptions() {
+		return { columns: 12, rows: "auto", min_columns: 6 };
+	}
+}
+
+// Returns the cards with the music card changed, added at the end or removed.
+function setMusicCard(cards, entity) {
+	const isMusicCard = (card) => card?.type === `custom:${musicCardType}`;
+	if (!entity) return cards.filter((card) => !isMusicCard(card));
+	if (!cards.some(isMusicCard)) return [...cards, { type: `custom:${musicCardType}`, entity }];
+	return cards.map((card) => (isMusicCard(card) ? { ...card, entity } : card));
+}
+
 const powerCardType = "wallpanel-power-card";
 const powerValueCount = 4;
 const powerBatterySegments = 24;
@@ -8687,6 +9087,12 @@ const cardEditorFields = {
 		required: true,
 		selector: { select: { mode: "dropdown", options: sceneButtonPositionOptions } }
 	},
+	music: {
+		label: "Music",
+		helper:
+			"A media player to show below the weather while it plays, with play, pause, next and volume. They also work while the idle screen is locked.",
+		selector: { entity: { domain: "media_player" } }
+	},
 	bottom_card_type: {
 		label: "Card at the bottom",
 		helper:
@@ -8785,6 +9191,7 @@ function readSettings(cardConfig) {
 	const dim = /^rgba\(0, 0, 0, (0(?:\.\d+)?)\)$/.exec(overlay);
 	const weatherCard = (options.cards || []).find((card) => card?.type === `custom:${weatherCardType}`);
 	const sceneCard = (options.cards || []).find((card) => card?.type === `custom:${sceneButtonsCardType}`) || {};
+	const musicCard = (options.cards || []).find((card) => card?.type === `custom:${musicCardType}`);
 	const showValues = sceneButtonShowOptions.map(({ value }) => value);
 	const settings = {
 		pin: String(options.pin ?? ""),
@@ -8807,6 +9214,7 @@ function readSettings(cardConfig) {
 		scene_2: sceneCard.entity_2 || "",
 		scene_2_show: showValues.includes(sceneCard.show_2) ? sceneCard.show_2 : "always",
 		scene_position: sceneCard.position === "bottom" ? "bottom" : "clock",
+		music: musicCard?.entity || "",
 		bottom_card_type: options.bottom_card?.type || "none",
 		bottom_card: options.bottom_card?.type ? options.bottom_card : undefined
 	};
@@ -8869,6 +9277,9 @@ function applySettings(cardConfig, settings, previous) {
 			],
 			settings.scene_position
 		);
+	}
+	if ((settings.music || "") !== (previous.music || "")) {
+		result.cards = setMusicCard(result.cards || [], settings.music);
 	}
 	if (JSON.stringify(settings.bottom_card) !== JSON.stringify(previous.bottom_card)) {
 		if (settings.bottom_card?.type) result.bottom_card = settings.bottom_card;
@@ -9111,6 +9522,15 @@ if (!customElements.get(sceneButtonsCardType)) {
 		type: sceneButtonsCardType,
 		name: "WallPanel Scene Buttons",
 		description: "Up to two buttons that start a scene or script, also from a locked idle screen",
+		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
+	});
+}
+if (!customElements.get(musicCardType)) {
+	customElements.define(musicCardType, WallpanelMusicCard);
+	window.customCards.push({
+		type: musicCardType,
+		name: "WallPanel Music",
+		description: "The music that is playing with play, next and volume buttons, also on a locked idle screen",
 		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
 	});
 }

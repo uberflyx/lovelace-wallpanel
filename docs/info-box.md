@@ -204,6 +204,24 @@ wallpanel:
 
 The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the clock, above the weather card, and can move the buttons to the bottom of the screen.
 
+### Music card
+The card `custom:wallpanel-music-card` shows the music that a media player plays: the cover, the title and the artist, with buttons for play and pause, the next song and the volume. On the screensaver the buttons work without leaving it, also while it is locked with a [PIN](screensaver.md#pin-lock); every other touch, also on the cover, still leaves the screensaver or asks for the PIN.
+
+The card is only there while music plays and takes no space otherwise. Paused music stays for ten minutes, so that it can go on. Buttons for something that the player does not support are left out. The volume changes in steps of 5 %.
+
+```yaml
+wallpanel:
+  cards:
+    - type: custom:wallpanel-music-card
+      entity: media_player.living_room
+```
+
+| Option | Description | Default |
+| ------ | ----------- | ------- |
+| `entity` | The media player. | |
+
+The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the other cards of the info box.
+
 ## Views
 You can also display entire Dashboard Views in the info box.
 The [Views or Subviews](https://www.home-assistant.io/dashboards/views/) you want to use can be referenced by their `path` or `title`.

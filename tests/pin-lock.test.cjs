@@ -320,6 +320,51 @@ test("scene buttons at the bottom of the screen work on a locked idle screen", {
 	);
 });
 
+test("the music controls work on a locked idle screen, the cover does not", { skip }, () => {
+	const cards = [{ type: "custom:wallpanel-music-card", entity: "media_player.hifi" }];
+	runPhases([
+		{ pin: "0482", cards },
+		`
+  wallpanel._createCardElement = (cardConfig) => {
+    const element = document.createElement(cardConfig.type.replace("custom:", ""));
+    element.setConfig(cardConfig);
+    return element;
+  };
+  ha.hass.states["media_player.hifi"] = {
+    state: "playing",
+    attributes: { media_title: "Song", media_artist: "Artist", volume_level: 0.4, supported_features: 36 }
+  };
+  await wallpanel.startScreensaver();
+  const card = wallpanel.infoBoxContent.querySelector("wallpanel-music-card");
+  const center = (element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    return [left + width / 2, top + height / 2];
+  };
+  const calls = () => serviceCalls.splice(0).filter((call) => call.startsWith("media_player.")).join();
+  const { play, next, volume } = card.elements;
+  tapAt(...center(next));
+  await wait(50);
+  check(calls() === "media_player.media_next_track", "The tap reaches the button for the next song");
+  tapAt(...center(volume.lastElementChild));
+  await wait(400);
+  check(calls() === "media_player.volume_set", "The tap makes it louder");
+  tapAt(...center(play));
+  await wait(50);
+  check(calls() === "media_player.media_pause", "The tap pauses the music");
+  const between = (next.getBoundingClientRect().right + volume.getBoundingClientRect().left) / 2;
+  tapAt(between, center(next)[1]);
+  check(locked() && !wallpanel.pinPadVisible(), "A tap between the buttons does nothing");
+  tapAt(...center(card.shadowRoot.querySelector(".art")));
+  check(locked() && wallpanel.pinPadVisible(), "A tap on the cover asks for the PIN");
+  check(calls() === "" && dashboardClicks === 0, "No other tap does anything");
+  const container = card.parentElement;
+  check(container.offsetHeight > 0, "The card takes space while there is music");
+  card.hass = { ...ha.hass, states: {} };
+  check(container.offsetHeight === 0, "Without music it takes none");
+`
+	]);
+});
+
 test("a stopped screensaver leaves the page and comes back on the next start", { skip }, () => {
 	runPhases([
 		{ fade_in_time: 0.5, fade_out_time_interaction: 0.3 },

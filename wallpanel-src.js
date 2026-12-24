@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.42";
+const version = "4.70.0-uberflyx.43";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8117,6 +8117,8 @@ function getSceneButtons(hass, cardConfig) {
 		if (!state) continue;
 		const show = cardConfig[`show_${i}`] || "always";
 		if ((show === "dark" && !isDark) || (show === "light" && isDark)) continue;
+		// What the button starts is already on, for example music
+		if (["on", "playing", "buffering"].includes(hass.states[cardConfig[`hide_while_${i}`]]?.state)) continue;
 		const defaultIcon = entityId.startsWith("script.") ? "mdi:script-text-play" : "mdi:palette";
 		const color = cardConfig[`color_${i}`];
 		buttons.push({
@@ -8158,7 +8160,8 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 				schema: [
 					{ name: `entity_${i}`, selector: { entity: { domain: ["scene", "script"] } } },
 					{ name: `show_${i}`, selector: { select: { mode: "dropdown", options: sceneButtonShowOptions } } },
-					{ name: `color_${i}`, selector: { ui_color: {} } }
+					{ name: `color_${i}`, selector: { ui_color: {} } },
+					{ name: `hide_while_${i}`, selector: { entity: {} } }
 				]
 			});
 		}
@@ -8184,6 +8187,7 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 				if (field.name === "near_entity") return "Brighter when somebody is near";
 				if (field.name === "near_time") return "Stay bright for";
 				if (field.name === "position") return "Position on the idle screen";
+				if (field.name.startsWith("hide_while_")) return "Hide it while this is on or playing";
 				const [kind, number] = field.name.split("_");
 				return kind === "entity" ? `Button ${number}` : kind === "color" ? "Color" : "Show it";
 			}
@@ -8198,8 +8202,9 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 	set hass(hass) {
 		this._hass = hass;
 		if (!this.cardConfig) return;
-		const { entity_1, entity_2 } = this.cardConfig;
-		if (haveCardInputsChanged(this, hass, [entity_1, entity_2, "sun.sun"])) this.render();
+		const { entity_1, entity_2, hide_while_1, hide_while_2 } = this.cardConfig;
+		const entityIds = [entity_1, entity_2, hide_while_1, hide_while_2, "sun.sun"];
+		if (haveCardInputsChanged(this, hass, entityIds)) this.render();
 		this.updateNear();
 	}
 
@@ -8310,7 +8315,7 @@ function setSceneButtonsCard(cards, buttons, position) {
 				changed[`show_${i}`] = show || "always";
 				if (changed[`show_${i}`] === "always") delete changed[`show_${i}`];
 			} else {
-				for (const key of ["entity", "show", "name", "icon", "color"]) delete changed[`${key}_${i}`];
+				for (const key of ["entity", "show", "name", "icon", "color", "hide_while"]) delete changed[`${key}_${i}`];
 			}
 		}
 		if (position === "bottom") changed.position = "bottom";

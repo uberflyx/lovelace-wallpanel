@@ -765,6 +765,21 @@ test("scene buttons show the chosen scenes and scripts at the chosen time of day
 	assert.equal(getColor("#3f51b5"), "#3f51b5");
 });
 
+test("a scene button is hidden while what it starts is already playing", () => {
+	const isShown = (state) =>
+		getSceneButtons(
+			{
+				states: {
+					"script.music": { state: "off", attributes: {} },
+					"media_player.hifi": { state, attributes: {} }
+				}
+			},
+			{ entity_1: "script.music", hide_while_1: "media_player.hifi" }
+		).length === 1;
+	for (const state of ["playing", "buffering", "on"]) assert.equal(isShown(state), false);
+	for (const state of ["paused", "idle", "off", "unavailable"]) assert.equal(isShown(state), true);
+});
+
 test("scene buttons notice a sensor that is on and a new event, and nothing else", () => {
 	assert.equal(isNearSignal("off", "on"), true);
 	assert.equal(isNearSignal("on", "off"), false);

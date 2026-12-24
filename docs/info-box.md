@@ -207,6 +207,7 @@ wallpanel:
 | `name_1`, `name_2` | Name of the button. | Name of the scene or script |
 | `icon_1`, `icon_2` | Icon of the button. | Icon of the scene or script |
 | `color_1`, `color_2` | Color of the icon, with a tinted circle behind it as on the tiles of Home Assistant: a color name such as `indigo` or any CSS color. | |
+| `hide_while_1`, `hide_while_2` | Hides the button while this entity is on or playing, for example the media player that a script starts. | |
 | `position` | Where the buttons are on the idle screen: `clock` in the info box, below the clock, or `bottom` in a row against the bottom of the screen. | `clock` |
 | `near_entity` | A proximity or motion sensor that makes the buttons brighter when somebody comes near: a binary sensor or an event entity. | |
 | `near_time` | How long the buttons stay bright after the last signal, in seconds. | `20` |

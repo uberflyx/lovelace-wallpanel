@@ -330,6 +330,44 @@ test("scene buttons at the bottom of the screen work on a locked idle screen", {
 	);
 });
 
+test("entering the PIN is logged, without the PIN", { skip }, () => {
+	runPhases([
+		{ pin: "0482", pin_unlock_button: "input_button.panel_unlocked" },
+		`
+  const presses = () => serviceCalls.filter((call) => call === "input_button.press").length;
+  await wallpanel.startScreensaver();
+  tapScreen();
+  enter("1111");
+  check(presses() === 0, "A wrong PIN is not an unlock");
+  enter("0482");
+  check(!wallpanel.screensaverRunning() && presses() === 1, "The unlock is logged once");
+`
+	]);
+});
+
+test("a card can be hidden while an entity is on", { skip }, () => {
+	runPhases([
+		{ cards: [{ type: "tile", wp_hide_while: "input_boolean.party" }] },
+		`
+  let given;
+  wallpanel._createCardElement = (cardConfig) => {
+    given = cardConfig;
+    const element = document.createElement("div");
+    element.textContent = "Weather";
+    return element;
+  };
+  ha.hass.states["input_boolean.party"] = { state: "on" };
+  await wallpanel.startScreensaver();
+  const container = wallpanel.infoBoxContent.querySelector(".wp-card");
+  check(!("wp_hide_while" in given), "The card does not get the option");
+  check(container.offsetHeight === 0, "The card is hidden");
+  ha.hass.states["input_boolean.party"] = { state: "off" };
+  wallpanel.updateHiddenCards();
+  check(container.offsetHeight > 0, "The card comes back");
+`
+	]);
+});
+
 test("the music controls work on a locked idle screen, the cover does not", { skip }, () => {
 	const cards = [{ type: "custom:wallpanel-music-card", entity: "media_player.hifi" }];
 	runPhases([

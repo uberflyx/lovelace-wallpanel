@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.43";
+const version = "4.70.0-uberflyx.44";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -52,6 +52,7 @@ const defaultConfig = {
 	screensaver_entity: "",
 	pin: "",
 	pin_title: "Enter PIN",
+	pin_unlock_button: "",
 	pin_pad_timeout: 15,
 	stop_screensaver_on_mouse_move: true,
 	stop_screensaver_on_mouse_click: true,
@@ -2070,6 +2071,7 @@ function initWallpanel() {
 					view.hass = this.hass;
 				});
 				this.updateBottomCard();
+				this.updateHiddenCards();
 
 				if (mediaSourceType() == "media-entity-image") {
 					this.switchActiveMedia("entity_update");
@@ -2772,6 +2774,7 @@ function initWallpanel() {
 			this.__badges = [];
 			this.__cards = [];
 			this.__views = [];
+			this.hideableCards = [];
 			this.energyCollectionUpdateEnabled = false;
 
 			this.shadowRoot.querySelectorAll(".wp-card").forEach((card) => {
@@ -2912,6 +2915,8 @@ function initWallpanel() {
 						style = cardConfig.wp_style;
 						delete cardConfig.wp_style;
 					}
+					const hideWhile = cardConfig.wp_hide_while;
+					delete cardConfig.wp_hide_while;
 					if (cardConfig.type && cardConfig.type.includes("energy")) {
 						cardConfig.collection_key = "energy_wallpanel";
 						this.energyCollectionUpdateEnabled = true;
@@ -2950,13 +2955,23 @@ function initWallpanel() {
 
 					cardContainer.append(cardElement);
 					parent.appendChild(cardContainer);
+					if (hideWhile) this.hideableCards.push([cardContainer, hideWhile]);
 				});
 			}
 
+			this.updateHiddenCards();
 			this.createBottomCard();
 			// Makes room for scene buttons at the bottom, also without a card at the bottom
 			this.fitBottomCard();
 			setTimeout(this.updateShadowStyle.bind(this), 500);
+		}
+
+		// Shows or hides the cards with the option wp_hide_while when their entity changes.
+		updateHiddenCards() {
+			for (const [container, entityId] of this.hideableCards || []) {
+				const display = isEntityOn(this.hass, entityId) ? "none" : "";
+				if (container.style.display !== display) container.style.display = display;
+			}
 		}
 
 		// Shows or hides the card at the bottom when its entities start or stop having something to show.
@@ -6861,7 +6876,18 @@ function initWallpanel() {
 		unlockWithPin() {
 			this.releasePinLock();
 			this.savePinState({ failures: 0, retryAt: 0 });
+			this.logUnlock();
 			this.stopScreensaverFromInteraction(Date.now());
+		}
+
+		// Presses a button helper, whose history then tells when somebody entered the PIN.
+		logUnlock() {
+			const entityId = config.pin_unlock_button;
+			if (!entityId) return;
+			const [domain] = entityId.split(".");
+			Promise.resolve(this.hass.callService(domain, "press", { entity_id: entityId })).catch((error) =>
+				logger.error(`Failed to press ${entityId}:`, error)
+			);
 		}
 
 		stopScreensaverFromInteraction(now) {
@@ -8101,6 +8127,10 @@ function setCardContainerVisible(card, isVisible) {
 	if (container) container.style.display = isVisible ? "" : "none";
 }
 
+function isEntityOn(hass, entityId) {
+	return ["on", "playing", "buffering"].includes(hass.states[entityId]?.state);
+}
+
 // Names such as "indigo" are colors of the Home Assistant theme.
 function getCssColor(color) {
 	return /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color;
@@ -8118,7 +8148,7 @@ function getSceneButtons(hass, cardConfig) {
 		const show = cardConfig[`show_${i}`] || "always";
 		if ((show === "dark" && !isDark) || (show === "light" && isDark)) continue;
 		// What the button starts is already on, for example music
-		if (["on", "playing", "buffering"].includes(hass.states[cardConfig[`hide_while_${i}`]]?.state)) continue;
+		if (isEntityOn(hass, cardConfig[`hide_while_${i}`])) continue;
 		const defaultIcon = entityId.startsWith("script.") ? "mdi:script-text-play" : "mdi:palette";
 		const color = cardConfig[`color_${i}`];
 		buttons.push({
@@ -8713,6 +8743,333 @@ function setMusicCard(cards, entity) {
 	return cards.map((card) => (isMusicCard(card) ? { ...card, entity } : card));
 }
 
+const qrCardType = "wallpanel-qr-card";
+// Error correction codewords per block, blocks and codewords of the QR code versions 1 to 6 with
+// the medium error correction, which is enough for an address of 106 characters.
+const qrVersions = [
+	[10, 1, 26],
+	[16, 1, 44],
+	[26, 1, 70],
+	[18, 2, 100],
+	[24, 2, 134],
+	[16, 4, 172]
+];
+const qrMasks = [
+	(x, y) => (x + y) % 2 === 0,
+	(x, y) => y % 2 === 0,
+	(x) => x % 3 === 0,
+	(x, y) => (x + y) % 3 === 0,
+	(x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
+	(x, y) => ((x * y) % 2) + ((x * y) % 3) === 0,
+	(x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2 === 0,
+	(x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2 === 0
+];
+// A join code can expire, so the address is fetched again after this time in milliseconds.
+const qrRefreshTime = 10 * 60 * 1000;
+const qrRetryTime = 30 * 1000;
+const qrCardStyles = `
+	:host {
+		display: block;
+		font-size: 16px;
+		color: var(--primary-text-color);
+	}
+	:host([hidden]) {
+		display: none;
+	}
+	.qr {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.7em;
+		text-align: center;
+	}
+	svg {
+		width: 14em;
+		height: 14em;
+		border-radius: 0.8em;
+		background: #ffffff;
+	}
+	.title {
+		font-weight: 500;
+	}
+`;
+
+// Multiplies two numbers of the field that the error correction of QR codes uses.
+function multiplyQr(a, b) {
+	let product = 0;
+	for (let i = 7; i >= 0; i--) product = (product << 1) ^ ((product >> 7) * 0x11d) ^ (((b >> i) & 1) * a);
+	return product;
+}
+
+// Returns the error correction codewords of a block.
+function getQrCorrection(block, length) {
+	const divisor = [...Array(length - 1).fill(0), 1];
+	let root = 1;
+	for (let i = 0; i < length; i++) {
+		for (let j = 0; j < length; j++) divisor[j] = multiplyQr(divisor[j], root) ^ (divisor[j + 1] || 0);
+		root = multiplyQr(root, 2);
+	}
+	const remainder = Array(length).fill(0);
+	for (const byte of block) {
+		const factor = byte ^ remainder.shift();
+		remainder.push(0);
+		divisor.forEach((value, i) => (remainder[i] ^= multiplyQr(value, factor)));
+	}
+	return remainder;
+}
+
+// Returns all codewords of a text, in the order in which they are drawn.
+function getQrCodewords(bytes, [correctionLength, blockCount, total]) {
+	const capacity = total - correctionLength * blockCount;
+	const bits = [];
+	const add = (value, length) => {
+		for (let i = length - 1; i >= 0; i--) bits.push((value >> i) & 1);
+	};
+	add(4, 4);
+	add(bytes.length, 8);
+	bytes.forEach((byte) => add(byte, 8));
+	add(0, Math.min(4, capacity * 8 - bits.length));
+	while (bits.length % 8) bits.push(0);
+	const data = [];
+	for (let i = 0; i < bits.length; i += 8) data.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+	for (let pad = 0xec; data.length < capacity; pad ^= 0xec ^ 0x11) data.push(pad);
+
+	const blocks = [];
+	const shortLength = Math.floor(capacity / blockCount);
+	const shortCount = blockCount - (capacity % blockCount);
+	for (let i = 0, start = 0; i < blockCount; i++) {
+		const end = start + shortLength + (i < shortCount ? 0 : 1);
+		blocks.push(data.slice(start, end));
+		start = end;
+	}
+	const result = [];
+	for (const group of [blocks, blocks.map((block) => getQrCorrection(block, correctionLength))]) {
+		const longest = Math.max(...group.map((block) => block.length));
+		for (let i = 0; i < longest; i++) {
+			for (const block of group) if (i < block.length) result.push(block[i]);
+		}
+	}
+	return result;
+}
+
+// Returns how hard a QR code is to read: long runs, blocks of one color and uneven colors.
+function getQrPenalty(rows) {
+	const size = rows.length;
+	let penalty = 0;
+	let dark = 0;
+	for (let i = 0; i < size; i++) {
+		for (const get of [(j) => rows[i][j], (j) => rows[j][i]]) {
+			for (let j = 1, run = 1; j <= size; j++) {
+				if (j < size && get(j) === get(j - 1)) {
+					run++;
+					continue;
+				}
+				if (run >= 5) penalty += run - 2;
+				run = 1;
+			}
+		}
+		for (let j = 0; j < size; j++) {
+			dark += rows[i][j];
+			if (i && j && new Set([rows[i][j], rows[i - 1][j], rows[i][j - 1], rows[i - 1][j - 1]]).size === 1) penalty += 3;
+		}
+	}
+	return penalty + Math.floor(Math.abs((dark * 20) / (size * size) - 10)) * 10;
+}
+
+// Returns the rows of the QR code of a text, with 1 for each dark module, or null if the text is
+// too long.
+function getQrCode(text) {
+	const bytes = [...new TextEncoder().encode(text)];
+	const version = qrVersions.findIndex(([length, blocks, total]) => bytes.length <= total - length * blocks - 2) + 1;
+	if (!version) return null;
+	const size = 17 + version * 4;
+	const rows = Array.from({ length: size }, () => Array(size).fill(0));
+	const fixed = Array.from({ length: size }, () => Array(size).fill(false));
+	const set = (x, y, value) => {
+		if (x < 0 || y < 0 || x >= size || y >= size) return;
+		rows[y][x] = Number(value);
+		fixed[y][x] = true;
+	};
+	const drawSquare = (centerX, centerY, radius, lightRing) => {
+		for (let y = -radius; y <= radius; y++) {
+			for (let x = -radius; x <= radius; x++) {
+				const distance = Math.max(Math.abs(x), Math.abs(y));
+				set(centerX + x, centerY + y, distance !== lightRing && distance !== 4);
+			}
+		}
+	};
+	for (let i = 0; i < size; i++) {
+		set(6, i, i % 2 === 0);
+		set(i, 6, i % 2 === 0);
+	}
+	for (const [x, y] of [
+		[3, 3],
+		[size - 4, 3],
+		[3, size - 4]
+	]) {
+		drawSquare(x, y, 4, 2);
+	}
+	if (version > 1) drawSquare(size - 7, size - 7, 2, 1);
+	const drawFormat = (mask) => {
+		// The medium error correction has the number 0
+		let remainder = mask;
+		for (let i = 0; i < 10; i++) remainder = (remainder << 1) ^ ((remainder >> 9) * 0x537);
+		const format = ((mask << 10) | remainder) ^ 0x5412;
+		for (let i = 0; i < 15; i++) {
+			const bit = (format >> i) & 1;
+			if (i < 8) set(8, i < 6 ? i : i + 1, bit);
+			else set(i < 9 ? 7 : 14 - i, 8, bit);
+			if (i < 8) set(size - 1 - i, 8, bit);
+			else set(8, size - 15 + i, bit);
+		}
+		set(8, size - 8, 1);
+	};
+	drawFormat(0);
+
+	const codewords = getQrCodewords(bytes, qrVersions[version - 1]);
+	let index = 0;
+	for (let right = size - 1; right >= 1; right -= 2) {
+		if (right === 6) right = 5;
+		for (let step = 0; step < size; step++) {
+			const y = (right + 1) & 2 ? step : size - 1 - step;
+			for (const x of [right, right - 1]) {
+				if (fixed[y][x]) continue;
+				rows[y][x] = ((codewords[index >> 3] || 0) >> (7 - (index & 7))) & 1;
+				index++;
+			}
+		}
+	}
+	const applyMask = (mask) =>
+		rows.forEach((row, y) => row.forEach((value, x) => (row[x] = value ^ (!fixed[y][x] && qrMasks[mask](x, y)))));
+	const penalties = qrMasks.map((_, mask) => {
+		applyMask(mask);
+		drawFormat(mask);
+		const penalty = getQrPenalty(rows);
+		applyMask(mask);
+		return penalty;
+	});
+	const best = penalties.indexOf(Math.min(...penalties));
+	applyMask(best);
+	drawFormat(best);
+	return rows;
+}
+
+// Returns the address at which guests join the party of Music Assistant. It is asked through
+// Home Assistant, with the user that is signed in.
+async function fetchPartyUrl(hass, app) {
+	const call = (endpoint, method) => hass.callWS({ type: "supervisor/api", endpoint, method });
+	const [{ session }, { ingress_url: ingressUrl }] = await Promise.all([
+		call("/ingress/session", "post"),
+		call(`/addons/${app}/info`, "get")
+	]);
+	const secure = location.protocol === "https:" ? ";Secure" : "";
+	document.cookie = `ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${secure}`;
+	const response = await fetch(`${ingressUrl}api`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ message_id: "1", command: "party/url", args: {} })
+	});
+	const url = response.ok ? await response.json() : null;
+	if (typeof url !== "string") throw new Error(`Music Assistant has no party to join (${response.status})`);
+	return url;
+}
+
+// Shows a QR code, of a fixed text or of the address at which guests join the party of Music
+// Assistant and add their songs.
+class WallpanelQrCard extends HTMLElement {
+	static getStubConfig() {
+		return { text: "https://www.home-assistant.io" };
+	}
+
+	static getConfigForm() {
+		const labels = {
+			text: "Text or address",
+			party_app: "Or the Music Assistant app, for its party",
+			title: "Text below the code",
+			show_while: "Only while this is on"
+		};
+		return {
+			schema: [
+				{ name: "text", selector: { text: {} } },
+				{ name: "party_app", selector: { addon: {} } },
+				{ name: "title", selector: { text: {} } },
+				{ name: "show_while", selector: { entity: {} } }
+			],
+			computeLabel: (field) => labels[field.name]
+		};
+	}
+
+	setConfig(cardConfig) {
+		if (!cardConfig.text && !cardConfig.party_app) throw new Error("Enter a text or choose the Music Assistant app");
+		this.cardConfig = cardConfig;
+		this.text = cardConfig.text;
+		this.update();
+	}
+
+	set hass(hass) {
+		this._hass = hass;
+		if (this.cardConfig && haveCardInputsChanged(this, hass, [this.cardConfig.show_while])) this.update();
+	}
+
+	connectedCallback() {
+		this.update();
+	}
+
+	update() {
+		if (!this.cardConfig || !this._hass) return;
+		const { show_while: showWhile, party_app: partyApp } = this.cardConfig;
+		const isWanted = !showWhile || isEntityOn(this._hass, showWhile);
+		if (isWanted && partyApp && this.isConnected) this.fetchText(partyApp);
+		const isShown = isWanted && Boolean(this.text);
+		this.hidden = !isShown;
+		setCardContainerVisible(this, isShown);
+		if (isShown) this.render();
+	}
+
+	async fetchText(partyApp) {
+		if (Date.now() < (this.nextFetch || 0)) return;
+		this.nextFetch = Date.now() + qrRetryTime;
+		try {
+			this.text = await fetchPartyUrl(this._hass, partyApp);
+			this.nextFetch = Date.now() + qrRefreshTime;
+		} catch (error) {
+			// An old code no longer lets anybody in
+			this.text = "";
+			logger.warn("Failed to get the address of the party:", error);
+		}
+		this.update();
+	}
+
+	render() {
+		if (this.rendered === this.text) return;
+		this.rendered = this.text;
+		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+		const rows = getQrCode(this.text) || [];
+		// The code needs a light border of four modules
+		const size = rows.length + 8;
+		const path = rows.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join("");
+		const style = document.createElement("style");
+		style.textContent = qrCardStyles;
+		const container = document.createElement("div");
+		container.className = "qr";
+		container.innerHTML = `<svg viewBox="0 0 ${size} ${size}" role="img" shape-rendering="crispEdges"><path fill="#000000" d="${path}"></path></svg>`;
+		const title = document.createElement("div");
+		title.className = "title";
+		title.textContent = this.cardConfig.title || "";
+		if (this.cardConfig.title) container.append(title);
+		this.shadowRoot.textContent = "";
+		this.shadowRoot.append(style, container);
+	}
+
+	getCardSize() {
+		return 5;
+	}
+
+	getGridOptions() {
+		return { columns: 12, rows: "auto", min_columns: 6 };
+	}
+}
+
 const powerCardType = "wallpanel-power-card";
 const powerValueCount = 4;
 const powerBatterySegments = 24;
@@ -9177,6 +9534,11 @@ const cardEditorFields = {
 		helper: "4 to 12 digits. Leave empty for no lock.",
 		selector: { text: { type: "password", autocomplete: "new-password" } }
 	},
+	pin_unlock_button: {
+		label: "Log unlocks with",
+		helper: "Optional. A button helper that is pressed each time the PIN is entered. The PIN itself is not logged.",
+		selector: { entity: { domain: ["input_button", "button"] } }
+	},
 	background: {
 		label: "Background",
 		required: true,
@@ -9308,6 +9670,7 @@ const plainCardOptions = [
 	"enabled",
 	"users",
 	"idle_time",
+	"pin_unlock_button",
 	"start_when_opened",
 	"only_this_page",
 	"return_from_other_pages",
@@ -9626,6 +9989,7 @@ class WallpanelCardEditor extends HTMLElement {
 		const { background, only_this_page: onlyThisPage, only_visible_while_editing: onlyWhileEditing } = this.settings;
 		const hidden = {
 			users: !this.userOptions,
+			pin_unlock_button: !this.settings.pin,
 			return_from_other_pages: onlyThisPage || !this.settings.idle_time,
 			name: onlyWhileEditing,
 			icon: onlyWhileEditing,
@@ -9713,6 +10077,15 @@ if (!customElements.get(musicCardType)) {
 		type: musicCardType,
 		name: "WallPanel Music",
 		description: "The music that is playing with play, next and volume buttons, also on a locked idle screen",
+		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
+	});
+}
+if (!customElements.get(qrCardType)) {
+	customElements.define(qrCardType, WallpanelQrCard);
+	window.customCards.push({
+		type: qrCardType,
+		name: "WallPanel QR Code",
+		description: "A QR code of a text or of the party of Music Assistant, in which guests add songs",
 		documentationURL: "https://j-a-n.github.io/lovelace-wallpanel/info-box/"
 	});
 }

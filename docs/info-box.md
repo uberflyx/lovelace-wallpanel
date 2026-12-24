@@ -233,6 +233,33 @@ wallpanel:
 
 The [WallPanel card](configuration.md#wallpanel-card) editor adds the card below the other cards of the info box.
 
+### QR code card
+The card `custom:wallpanel-qr-card` shows a QR code: of a text, or of the address at which guests join the party of [Music Assistant](https://music-assistant.io/plugins/party) and add songs with their phones.
+
+```yaml
+wallpanel:
+  cards:
+    - type: custom:wallpanel-weather-card
+      entity: weather.home
+      wp_hide_while: input_boolean.party
+    - type: custom:wallpanel-qr-card
+      party_app: d5369777_music_assistant
+      title: Scan to add a song
+      show_while: input_boolean.party
+```
+
+| Option | Description | Default |
+| ------ | ----------- | ------- |
+| `text` | The text or address to show, up to 106 characters. | |
+| `party_app` | The slug of the Music Assistant app, instead of a text. Its Party plugin must have guest access enabled. The card asks for the address with the Home Assistant user that is signed in and renews it every ten minutes. | |
+| `title` | Text below the code. | |
+| `show_while` | The card is only shown while this entity is on. | |
+
+Anybody who sees the code can join the party until it expires.
+
+### Hide a card
+With the option `wp_hide_while` a card of the info box is hidden while an entity is on or playing, for example to make room for another card.
+
 ## Views
 You can also display entire Dashboard Views in the info box.
 The [Views or Subviews](https://www.home-assistant.io/dashboards/views/) you want to use can be referenced by their `path` or `title`.

@@ -51,6 +51,7 @@ You can set the following configuration parameters for every individual Home Ass
 | screensaver_entity               | An entity of type 'input_boolean' to reflect and change the screensaver state (on = started, off = stopped). If browser_mod is installed, `${browser_id}` will be replaced with Browser ID (see [Browser Mod](browser-mod.md#placeholder-browser_id)). |        |
 | pin                              | PIN that is required to leave the screensaver, 4 to 12 digits in quotes. See [PIN lock](screensaver.md#pin-lock) for details. |            |
 | pin_title                        | Text shown above the PIN pad.                                                                          | Enter PIN  |
+| pin_unlock_button                | A button helper (input_button) that is pressed each time the PIN is entered, so that its history shows when. The PIN itself is not logged. |            |
 | pin_pad_timeout                  | Time in seconds without input after which the PIN pad is hidden again.                                 | 15         |
 | disable_context_menu             | Disable context menu while screensaver is running?                                                     | false     |
 | show_images                      | Show images if screensaver is active?                                                                  | true      |

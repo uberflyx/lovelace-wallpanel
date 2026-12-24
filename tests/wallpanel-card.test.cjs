@@ -58,6 +58,7 @@ const {
 	WallpanelPowerCard,
 	WallpanelMusicCard,
 	getMusicView,
+	getQrCode,
 	getPowerView,
 	getSceneButtons,
 	readSettings,
@@ -89,6 +90,7 @@ const {
 			WallpanelPowerCard,
 			WallpanelMusicCard,
 			getMusicView,
+			getQrCode,
 			getPowerView,
 			getSceneButtons,
 			readSettings,
@@ -1033,6 +1035,18 @@ test("the quiet power line only has a color for what needs attention", () => {
 	assert.equal(entries.children.length, 4);
 	assert.equal(line.children.length, 2, "The icon of the battery is only shown once");
 	assert.equal(line.children[0].children.filter(({ style }) => style.background).length, 9);
+});
+
+test("QR codes are the same as those of a reference library", () => {
+	const { createHash } = require("node:crypto");
+	const rows = getQrCode("http://192.168.20.6:8095/?join=ABC123");
+	assert.equal(rows.length, 29);
+	const hash = createHash("md5")
+		.update(rows.map((row) => row.join("")).join("\n"))
+		.digest("hex");
+	assert.equal(hash, "e4558b162677dda25d632a016077c079");
+	assert.equal(getQrCode("x".repeat(106)).length, 41);
+	assert.equal(getQrCode("x".repeat(107)), null, "The text is too long");
 });
 
 test("a lost grid is red and makes a low battery flash", () => {

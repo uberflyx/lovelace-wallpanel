@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.39";
+const version = "4.70.0-uberflyx.40";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8839,13 +8839,21 @@ function getLevelColor(level) {
 
 const powerWarningColor = "#dba03a";
 
-// Returns the battery power as a value, with an icon that tells whether it goes in or out.
-function getBatteryPower(hass, entityId) {
+// Returns the icon of a battery as a phone shows it: with a bolt while it charges, otherwise
+// filled up to its charge.
+function getBatteryIcon(isCharging, charge) {
+	if (isCharging) return "mdi:battery-charging";
+	const level = Math.min(Math.max(Math.round(charge / 10) * 10, 10), 100);
+	return isNaN(level) || level === 100 ? "mdi:battery" : `mdi:battery-${level}`;
+}
+
+// Returns the battery power as a value without its sign, the icon tells whether it charges.
+function getBatteryPower(hass, entityId, charge) {
 	const state = hass.states[entityId];
 	if (!state) return null;
 	const { values } = getPowerView(hass, { compact: true, entity_1: entityId, name_1: "Battery" });
-	const isCharging = Number(state.state) > 0;
-	const icon = values[0].isZero ? "mdi:battery" : isCharging ? "mdi:battery-arrow-up" : "mdi:battery-arrow-down";
+	const isCharging = !values[0].isZero && Number(state.state) > 0;
+	const icon = getBatteryIcon(isCharging, charge);
 	const name = values[0].isZero ? "Battery" : isCharging ? "Battery charges" : "Battery discharges";
 	return { ...values[0], text: values[0].text.replace("-", ""), icon, name };
 }
@@ -8889,10 +8897,10 @@ function getPowerView(hass, cardConfig) {
 				: {})
 		});
 	}
-	const batteryPower = compact && getBatteryPower(hass, cardConfig.battery_power_entity);
-	if (batteryPower) values.push(batteryPower);
 	const batteryState = hass.states[cardConfig.battery_entity]?.state;
 	const charge = batteryState ? Number(batteryState) : NaN;
+	const batteryPower = compact && getBatteryPower(hass, cardConfig.battery_power_entity, charge);
+	if (batteryPower) values.push(batteryPower);
 	const battery = isNaN(charge)
 		? null
 		: {

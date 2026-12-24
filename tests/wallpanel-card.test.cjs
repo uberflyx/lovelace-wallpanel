@@ -995,13 +995,18 @@ test("the quiet power line only has a color for what needs attention", () => {
 	assert.equal(values[0].icon, "mdi:solar-power-variant");
 	assert.ok(values[1].isZero && !values.some(({ isWarning }) => isWarning));
 	assert.equal(battery.color, "");
-	const getIcon = (power) => view("0", "36", power).values[3].icon;
-	assert.deepEqual(["-940", "1200", "10", "unknown"].map(getIcon), [
-		"mdi:battery-arrow-down",
-		"mdi:battery-arrow-up",
-		"mdi:battery",
-		"mdi:battery"
-	]);
+	const getIcon = ([power, charge]) => view("0", charge, power).values[3].icon;
+	assert.deepEqual(
+		[
+			["-940", "36"],
+			["1200", "36"],
+			["10", "72"],
+			["-940", "2"],
+			["-940", "98"],
+			["-940", "unknown"]
+		].map(getIcon),
+		["battery-40", "battery-charging", "battery-70", "battery-10", "battery", "battery"].map((icon) => `mdi:${icon}`)
+	);
 	assert.equal(view("5200", "36", "0").values[1].isWarning, true);
 	assert.notEqual(view("0", "29", "0").battery.color, "");
 	assert.equal(getHue(view("0", "14", "0").battery.color), 0);

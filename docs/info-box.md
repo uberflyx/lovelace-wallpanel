@@ -134,7 +134,7 @@ bottom_card:
 | `compact` | One quiet line of small grey values with icons instead of the large values, their names and bars. | `false` |
 | `icon_1` to `icon_4` | Icon of the value in the quiet line. | Icon of the sensor |
 | `warn_1` to `warn_4` | The value from which it is colored in the quiet line, in the unit of the sensor. | |
-| `battery_power_entity` | A sensor with the power of the battery, negative while it is discharging, as the last value of the quiet line. The arrow in its icon points up while the battery charges and down while it discharges. | |
+| `battery_power_entity` | A sensor with the power of the battery, negative while it is discharging, as the last value of the quiet line. Its icon has a bolt while the battery charges, and is otherwise filled up to the charge of `battery_entity`. | |
 
 In the quiet line the charge of the battery only has a color when it is low: amber below 30 % and red below 15 %.
 

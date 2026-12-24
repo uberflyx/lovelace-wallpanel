@@ -1020,6 +1020,37 @@ test("the quiet power line only has a color for what needs attention", () => {
 	assert.equal(line.children[0].children.filter(({ style }) => style.background).length, 9);
 });
 
+test("a lost grid is red and makes a low battery flash", () => {
+	const lossConfig = { ...powerConfig, compact: true, supply_entity_2: "sensor.grid_voltage" };
+	const createHass = (voltage, charge) => {
+		const hass = createPowerHass("0", "0", "900", charge);
+		hass.states["sensor.grid_voltage"] = { state: voltage, attributes: { unit_of_measurement: "V" } };
+		return hass;
+	};
+	const getState = (voltage, charge, config = lossConfig) => {
+		const { values, battery } = getPowerView(createHass(voltage, charge), config);
+		return [Boolean(values[1].isLost), Boolean(battery.isAlarm)];
+	};
+	assert.deepEqual(getState("246.1", "20"), [false, false]);
+	assert.deepEqual(getState("0", "60"), [true, false]);
+	assert.deepEqual(getState("0", "30"), [true, false]);
+	assert.deepEqual(getState("0", "29"), [true, true]);
+	assert.deepEqual(getState("off", "29"), [true, true]);
+	for (const state of ["on", "unknown", "unavailable", ""]) assert.deepEqual(getState(state, "29"), [false, false]);
+	assert.equal(getState("0", "29", { ...lossConfig, compact: false })[1], true);
+
+	const card = new WallpanelPowerCard();
+	card.setConfig(lossConfig);
+	card.hass = createHass("246", "29");
+	const getClasses = () => {
+		const [entries, line] = card.shadowRoot.children[1].children;
+		return [entries.children[1].className, line.className];
+	};
+	assert.deepEqual(getClasses(), ["entry zero", "battery"]);
+	card.hass = createHass("0", "29");
+	assert.deepEqual(getClasses(), ["entry zero lost", "battery alarm"], "The card follows the voltage");
+});
+
 const createMusicHass = (state, attributes = {}, callService = async () => {}) => ({
 	hassUrl: (url) => `http://ha.local${url}`,
 	callService,

@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.41";
+const version = "4.70.0-uberflyx.42";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8835,6 +8835,28 @@ const powerCardStyles = `
 		font-weight: 400;
 		opacity: 1;
 	}
+	/* The supply is gone, which is not the same as a supply that is not used */
+	.entry.lost {
+		opacity: 1;
+	}
+	.entry.lost ha-icon {
+		color: #ff5a4d;
+		opacity: 1;
+	}
+	/* Two steps instead of a smooth change, which slow wall panels would have to draw all the time */
+	.battery.alarm {
+		animation: alarm 1.2s step-end infinite;
+	}
+	@keyframes alarm {
+		50% {
+			opacity: 0.2;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.battery.alarm {
+			animation: none;
+		}
+	}
 `;
 
 // Returns a color from red (0) over yellow to green (1).
@@ -8843,6 +8865,17 @@ function getLevelColor(level) {
 }
 
 const powerWarningColor = "#dba03a";
+const powerAlarmColor = "#ff5a4d";
+// A supply with a lower voltage is gone.
+const minSupplyVoltage = 100;
+// Below this charge in percent, a battery is low.
+const lowBatteryCharge = 30;
+
+// Returns whether a supply such as the grid is gone, according to its voltage or a binary sensor.
+function isSupplyLost(hass, entityId) {
+	const state = hass.states[entityId]?.state;
+	return state === "off" || (Boolean(state) && Number(state) < minSupplyVoltage);
+}
 
 // Returns the icon of a battery as a phone shows it: with a bolt while it charges, otherwise
 // filled up to its charge.
@@ -8867,6 +8900,7 @@ function getBatteryPower(hass, entityId, charge) {
 function getPowerView(hass, cardConfig) {
 	const { compact } = cardConfig;
 	const values = [];
+	let isAnyLost = false;
 	for (let i = 1; i <= powerValueCount; i++) {
 		const state = hass.states[cardConfig[`entity_${i}`]];
 		if (!state) continue;
@@ -8882,6 +8916,8 @@ function getPowerView(hass, cardConfig) {
 		const rounded = Number(shown.toFixed(decimals));
 		const text = isNaN(value) ? "–" : rounded ? rounded.toFixed(decimals) : "0";
 		const color = cardConfig[`color_${i}`] || "less_is_greener";
+		const isLost = isSupplyLost(hass, cardConfig[`supply_entity_${i}`]);
+		isAnyLost = isAnyLost || isLost;
 		const levels = {
 			// Starts at orange, a little solar power is no reason for an alarming red
 			more_is_greener: getLevelColor(0.28 + share),
@@ -8897,6 +8933,7 @@ function getPowerView(hass, cardConfig) {
 			...(compact
 				? {
 						icon: cardConfig[`icon_${i}`] || state.attributes.icon || "mdi:flash",
+						isLost,
 						isWarning: Math.abs(value) >= (Number(cardConfig[`warn_${i}`]) || Infinity)
 					}
 				: {})
@@ -8916,10 +8953,13 @@ function getPowerView(hass, cardConfig) {
 					? getLevelColor((charge - 15) / 60)
 					: charge < 15
 						? getLevelColor(0)
-						: charge < 30
+						: charge < lowBatteryCharge
 							? powerWarningColor
 							: ""
 			};
+	// Without the grid, a low battery soon leaves the house in the dark
+	if (battery && isAnyLost && charge < lowBatteryCharge)
+		Object.assign(battery, { color: powerAlarmColor, isAlarm: true });
 	return { values, battery };
 }
 
@@ -8945,7 +8985,8 @@ class WallpanelPowerCard extends HTMLElement {
 			max: "Full bar at",
 			color: "Color",
 			icon: "Icon in the quiet line",
-			warn: "Color in the quiet line from"
+			warn: "Color in the quiet line from",
+			supply: "Red when it is gone, by voltage"
 		};
 		const schema = [];
 		for (let i = 1; i <= powerValueCount; i++) {
@@ -8961,7 +9002,8 @@ class WallpanelPowerCard extends HTMLElement {
 						selector: { select: { mode: "dropdown", custom_value: true, options: powerColorOptions } }
 					},
 					{ name: `icon_${i}`, selector: { icon: {} } },
-					{ name: `warn_${i}`, selector: { number: { min: 0, step: "any", mode: "box" } } }
+					{ name: `warn_${i}`, selector: { number: { min: 0, step: "any", mode: "box" } } },
+					{ name: `supply_entity_${i}`, selector: { entity: { domain: ["sensor", "binary_sensor"] } } }
 				]
 			});
 		}
@@ -8991,7 +9033,9 @@ class WallpanelPowerCard extends HTMLElement {
 		this._hass = hass;
 		if (!this.cardConfig) return;
 		const entityIds = [this.cardConfig.battery_entity, this.cardConfig.battery_power_entity];
-		for (let i = 1; i <= powerValueCount; i++) entityIds.push(this.cardConfig[`entity_${i}`]);
+		for (let i = 1; i <= powerValueCount; i++) {
+			entityIds.push(this.cardConfig[`entity_${i}`], this.cardConfig[`supply_entity_${i}`]);
+		}
 		if (haveCardInputsChanged(this, hass, entityIds)) this.render();
 	}
 
@@ -9042,21 +9086,21 @@ class WallpanelPowerCard extends HTMLElement {
 
 	createEntries(values, createElement) {
 		const entries = createElement("entries");
-		for (const { name, text, unit, icon, isZero, isWarning } of values) {
+		for (const { name, text, unit, icon, isZero, isWarning, isLost } of values) {
 			const entry = createElement(
-				isZero ? "entry zero" : "entry",
+				`entry${isZero ? " zero" : ""}${isLost ? " lost" : ""}`,
 				createWeatherIcon(icon),
 				text,
 				createElement("unit", unit)
 			);
-			entry.setAttribute("aria-label", `${name} ${text} ${unit}`);
+			entry.setAttribute("aria-label", isLost ? `${name} is gone` : `${name} ${text} ${unit}`);
 			if (isWarning) entry.style.color = powerWarningColor;
 			entries.append(entry);
 		}
 		return entries;
 	}
 
-	createBattery({ percent, segments: lit, color }, createElement, hasIcon = true) {
+	createBattery({ percent, segments: lit, color, isAlarm }, createElement, hasIcon = true) {
 		const segments = createElement("segments");
 		for (let i = 0; i < powerBatterySegments; i++) {
 			const segment = createElement("segment");
@@ -9066,7 +9110,7 @@ class WallpanelPowerCard extends HTMLElement {
 		const charge = createElement("percent", `${percent}%`);
 		if (this.cardConfig.compact) charge.style.color = color;
 		const icon = hasIcon ? [createWeatherIcon("mdi:battery")] : [];
-		return createElement("battery", ...icon, segments, charge);
+		return createElement(isAlarm ? "battery alarm" : "battery", ...icon, segments, charge);
 	}
 
 	getCardSize() {

@@ -134,9 +134,10 @@ bottom_card:
 | `compact` | One quiet line of small grey values with icons instead of the large values, their names and bars. | `false` |
 | `icon_1` to `icon_4` | Icon of the value in the quiet line. | Icon of the sensor |
 | `warn_1` to `warn_4` | The value from which it is colored in the quiet line, in the unit of the sensor. | |
+| `supply_entity_1` to `supply_entity_4` | A sensor with the voltage of the supply that the value belongs to, for example of the grid, or a binary sensor that is on while it is there. When the supply is gone, below 100 V, the icon in the quiet line is red. | |
 | `battery_power_entity` | A sensor with the power of the battery, negative while it is discharging, as the last value of the quiet line. Its icon has a bolt while the battery charges, and is otherwise filled up to the charge of `battery_entity`. | |
 
-In the quiet line the charge of the battery only has a color when it is low: amber below 30 % and red below 15 %.
+In the quiet line the charge of the battery only has a color when it is low: amber below 30 % and red below 15 %. While a supply is gone, a charge below 30 % flashes red, with or without the quiet line.
 
 ### Weather card
 WallPanel includes a compact weather card that fits below a clock.

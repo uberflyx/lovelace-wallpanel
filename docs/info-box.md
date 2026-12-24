@@ -164,9 +164,11 @@ cards:
 | `humidity_entity` | A sensor to use for the humidity instead of the weather entity. | |
 | `uv_entity` | A sensor to use for the UV index instead of the weather entity. | |
 | `nowcast_entity` | A sensor with a precipitation nowcast for the next hours. The next event is then shown as precisely as the nowcast is, for example to the quarter hour. | |
+| `description_entity` | A sensor with a more precise text for the current weather, such as "Light Rain", to use instead of the name of the condition. | |
 
 The detailed card needs a weather entity with a daily forecast for the high and low, and with an hourly forecast for the next event.
 An event is shown up to 24 hours ahead, for example "Rain at 14:00 → 16:00", or "Thunderstorm until 17:00" once it has started. An event of more than six hours is shown with its start only, for example "Rain at 14:00". Showers of less than 0.5 mm per hour are shown as "Light rain". If the forecast has a probability of precipitation, it is added to the time, for example "Rain at 14:00 60%". Precipitation with a probability below 30 % is not shown. An hour with a probability of 30 % or more, or an amount of precipitation, is shown even if its condition is, for example, cloudy, and is then shown as rain.
+Rain, snow, storms, fog and strong wind that the weather entity reports right now are shown first, for example "Rain now", also when the forecast did not see them coming.
 The UV index is hidden at night and when it is zero.
 
 With a `skin_type` the card shows how long unprotected skin of that type can take to burn at the current UV index, after the UV index, next to a fire icon, for example 15 min at a UV index of 11 for type 2. It is an estimate from the standard sunburn doses of 200, 250, 350, 450, 600 and 1000 J/m² for the types 1 to 6, and it is hidden above two hours.

@@ -564,6 +564,36 @@ test("the detailed weather card adds the high, the low and the next event", asyn
 	}
 });
 
+test("bad weather right now is shown even if no forecast saw it coming", () => {
+	const realNow = Date.now;
+	Date.now = () => now;
+	try {
+		const later = hours(["cloudy", 0], ["cloudy", 0], ["rainy", 1], ["cloudy", 0]);
+		const show = (state, cardConfig = {}, states = {}, hourly = later) => {
+			const attributes = { temperature: 15, supported_features: 3 };
+			const all = { "weather.home": { state, attributes }, ...states };
+			return createWeatherCard({ detailed: true, ...cardConfig }, all, { hourly })
+				.rows()
+				.at(-1);
+		};
+		assert.match(show("cloudy"), /^\[weather-rainy\] Rain at /, "Good weather leaves room for the forecast");
+		assert.equal(show("rainy"), "[weather-rainy] Rain now");
+		assert.equal(show("fog"), "[weather-fog] Fog now");
+		assert.equal(show("windy-variant"), "[weather-windy-variant] Windy now");
+		const description = { description_entity: "sensor.text" };
+		assert.equal(
+			show("rainy", description, { "sensor.text": { state: "Light Rain" } }),
+			"[weather-rainy] Light rain now"
+		);
+		assert.equal(show("rainy", description, { "sensor.text": { state: "unknown" } }), "[weather-rainy] Rain now");
+		const raining = hours(["rainy", 1], ["rainy", 1], ["sunny", 0]);
+		assert.equal(show("rainy", {}, {}, raining), "[weather-rainy] Rain until 10:00", "The forecast knows the end");
+		assert.equal(show("lightning", {}, {}, raining), "[weather-lightning] Thunderstorm until 10:00");
+	} finally {
+		Date.now = realNow;
+	}
+});
+
 test("a nowcast gives the time of the next rain more precisely", () => {
 	const realNow = Date.now;
 	Date.now = () => now;
@@ -622,7 +652,7 @@ test("a nowcast gives the time of the next rain more precisely", () => {
 			createWeatherCard({ detailed: true, nowcast_entity: "sensor.nowcast" }, nowcast([segment(-10, 40, "rain", 70)]), {
 				hourly: hours(["rainy", 2], ["rainy", 2])
 			}).rows()[2],
-			"[weather-rainy] Rain",
+			"[weather-rainy] Rain now",
 			"Rain without a known end is shown without a time"
 		);
 		assert.equal(

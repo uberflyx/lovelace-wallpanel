@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.48";
+const version = "4.70.0-uberflyx.49";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -7426,6 +7426,8 @@ const weatherEvents = {
 	hail: "Hail",
 	exceptional: "Severe weather"
 };
+// Conditions that are not good either. They are only shown while they last, not announced.
+const currentWeatherEvents = { fog: "Fog", windy: "Windy", "windy-variant": "Windy", ...weatherEvents };
 // Names of the conditions that can be light, for less than 0.5 mm of precipitation per hour.
 const lightWeatherEvents = { rainy: "Light rain", "snowy-rainy": "Light sleet", snowy: "Light snow" };
 const weatherEventHorizon = 24 * 60 * 60 * 1000;
@@ -7644,10 +7646,25 @@ function findNowcastEvent(segments, now) {
 	return event;
 }
 
+// Returns the event that the weather entity reports right now, which counts more than a forecast
+// that did not see it coming, or the given event of the forecast.
+function addCurrentWeather(event, hass, cardConfig) {
+	const condition = hass.states[cardConfig.entity].state;
+	const severity = Object.keys(currentWeatherEvents);
+	if (!severity.includes(condition)) return event;
+	if (event?.started && severity.indexOf(event.condition) >= severity.indexOf(condition)) return event;
+	// Some weather integrations have a sensor with a more precise text, such as "Light Rain"
+	const text = hass.states[cardConfig.description_entity]?.state;
+	const isText = text && !["unknown", "unavailable"].includes(text);
+	const name = isText ? text[0].toUpperCase() + text.slice(1).toLowerCase() : "";
+	return { condition, name, started: true, end: event?.started ? event.end : undefined };
+}
+
 function describeWeatherEvent(event, now, hass, timeFormat) {
 	const formatTime = (time) => formatWeatherTime(time, hass, timeFormat);
-	const name = (event.light && lightWeatherEvents[event.condition]) || weatherEvents[event.condition];
-	if (event.started) return event.end ? `${name} until ${formatTime(event.end)}` : name;
+	const name =
+		event.name || (event.light && lightWeatherEvents[event.condition]) || currentWeatherEvents[event.condition];
+	if (event.started) return event.end ? `${name} until ${formatTime(event.end)}` : `${name} now`;
 	const day = getWeatherDay(event.start, hass) === getWeatherDay(now, hass) ? "" : "tomorrow ";
 	const start = formatTime(event.start);
 	const isShort = event.end && event.end - event.start <= weatherEventMaxSpan;
@@ -7695,6 +7712,7 @@ function getWeatherView(hass, cardConfig, forecasts, now) {
 			event.end = after?.started ? after.end : nowcast.end;
 		}
 		if (!event) event = findWeatherEvent(later, now, unit);
+		event = addCurrentWeather(event, hass, cardConfig);
 		const text = event && describeWeatherEvent(event, now, hass, cardConfig.time_format);
 		// The probability is of no interest once the event has started
 		const hasProbability = text && !event.started && isNumber(event.probability);
@@ -7763,7 +7781,8 @@ class WallpanelWeatherCard extends HTMLElement {
 			temperature_entity: "Temperature",
 			humidity_entity: "Humidity",
 			uv_entity: "UV index",
-			nowcast_entity: "Rain forecast for the next hours (nowcast)"
+			nowcast_entity: "Rain forecast for the next hours (nowcast)",
+			description_entity: "Text for the current weather"
 		};
 		const sensor = (name, deviceClass) => ({
 			name,
@@ -7783,7 +7802,8 @@ class WallpanelWeatherCard extends HTMLElement {
 						sensor("temperature_entity", "temperature"),
 						sensor("humidity_entity", "humidity"),
 						sensor("uv_entity"),
-						sensor("nowcast_entity")
+						sensor("nowcast_entity"),
+						sensor("description_entity")
 					]
 				}
 			],
@@ -7808,7 +7828,9 @@ class WallpanelWeatherCard extends HTMLElement {
 		this._hass = hass;
 		if (!this.cardConfig) return;
 		const { entity, temperature_entity, humidity_entity, uv_entity, nowcast_entity } = this.cardConfig;
-		const entityIds = [entity, temperature_entity, humidity_entity, uv_entity, nowcast_entity, "sun.sun"];
+		const { description_entity } = this.cardConfig;
+		const sensors = [temperature_entity, humidity_entity, uv_entity, nowcast_entity, description_entity];
+		const entityIds = [entity, ...sensors, "sun.sun"];
 		if (!haveCardInputsChanged(this, hass, entityIds)) return;
 		this.updateSubscriptions();
 		this.render();

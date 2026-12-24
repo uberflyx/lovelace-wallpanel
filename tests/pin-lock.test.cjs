@@ -338,7 +338,11 @@ test("the music controls work on a locked idle screen, the cover does not", { sk
   wallpanel._createCardElement = (cardConfig) => {
     const element = document.createElement(cardConfig.type.replace("custom:", ""));
     element.setConfig(cardConfig);
-    return element;
+    // Home Assistant wraps the cards
+    const wrapper = document.createElement("div");
+    Object.defineProperty(wrapper, "hass", { set: (hass) => (element.hass = hass) });
+    wrapper.append(element);
+    return wrapper;
   };
   ha.hass.states["media_player.hifi"] = {
     state: "playing",
@@ -367,7 +371,7 @@ test("the music controls work on a locked idle screen, the cover does not", { sk
   tapAt(...center(card.shadowRoot.querySelector(".art")));
   check(locked() && wallpanel.pinPadVisible(), "A tap on the cover asks for the PIN");
   check(calls() === "" && dashboardClicks === 0, "No other tap does anything");
-  const container = card.parentElement;
+  const container = card.closest(".wp-card");
   check(container.offsetHeight > 0, "The card takes space while there is music");
   card.hass = { ...ha.hass, states: {} };
   check(container.offsetHeight === 0, "Without music it takes none");

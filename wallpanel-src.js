@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.40";
+const version = "4.70.0-uberflyx.41";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8094,6 +8094,13 @@ const sceneButtonStyles = `
 	}
 `;
 
+// Hides the container of a card on the idle screen, whose margin takes space as well. The card
+// can be wrapped in an element of Home Assistant.
+function setCardContainerVisible(card, isVisible) {
+	const container = card.closest?.(".wp-card");
+	if (container) container.style.display = isVisible ? "" : "none";
+}
+
 // Names such as "indigo" are colors of the Home Assistant theme.
 function getCssColor(color) {
 	return /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color;
@@ -8227,9 +8234,7 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 		const buttons = getSceneButtons(this._hass, this.cardConfig);
 		// Without buttons the card takes no space, also not its container on the idle screen
 		this.hidden = !buttons.length;
-		if (this.parentElement?.classList.contains("wp-card")) {
-			this.parentElement.style.display = buttons.length ? "" : "none";
-		}
+		setCardContainerVisible(this, buttons.length > 0);
 		const rendered = JSON.stringify(buttons);
 		if (rendered === this.rendered) return;
 		this.rendered = rendered;
@@ -8615,7 +8620,7 @@ class WallpanelMusicCard extends HTMLElement {
 		const view = getMusicView(this._hass, entity, Date.now(), this.playedAt);
 		// Without music the card takes no space, also not its container on the idle screen
 		this.hidden = !view;
-		if (this.parentElement?.classList.contains("wp-card")) this.parentElement.style.display = view ? "" : "none";
+		setCardContainerVisible(this, Boolean(view));
 		const shown = view && { ...view, ...this.expected };
 		const previous = this.shown || {};
 		this.shown = shown;

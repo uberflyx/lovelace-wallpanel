@@ -95,6 +95,8 @@ bottom_card:
       entity: sensor.load_power
 ```
 
+With [scene buttons](#scene-buttons) at the bottom of the screen, the card sits above them. With `bottom_card_position: below_buttons` it sits at the very bottom, like a status line, and the buttons above it.
+
 The card can be styled through the element `wallpanel-screensaver-bottom-card`:
 
 ```yaml
@@ -129,6 +131,12 @@ bottom_card:
 | `max_1` to `max_4` | The value at which the bar is full, in the unit of the sensor. | 10 kW, or 100 for other units |
 | `color_1` to `color_4` | Color of the bar: `more_is_greener`, `less_is_greener` or any CSS color. | `less_is_greener` |
 | `battery_entity` | A sensor with the charge of a battery in percent. The line turns from red to green the fuller it is. | |
+| `compact` | One quiet line of small grey values with icons instead of the large values, their names and bars. | `false` |
+| `icon_1` to `icon_4` | Icon of the value in the quiet line. | Icon of the sensor |
+| `warn_1` to `warn_4` | The value from which it is colored in the quiet line, in the unit of the sensor. | |
+| `battery_power_entity` | A sensor with the power of the battery, negative while it is discharging, as the last value of the quiet line. The arrow in its icon points up while the battery charges and down while it discharges. | |
+
+In the quiet line the charge of the battery only has a color when it is low: amber below 30 % and red below 15 %.
 
 ### Weather card
 WallPanel includes a compact weather card that fits below a clock.
@@ -180,7 +188,7 @@ The card `custom:wallpanel-scene-buttons-card` shows up to two buttons that star
 
 Each button can be shown always, only when it is dark or only when it is light. It is dark while `sun.sun` is below the horizon. A card without a button to show takes no space.
 
-With `position: bottom` the buttons sit in a row against the bottom of the idle screen instead of in the info box. The info box and the [card at the bottom](#card-at-the-bottom) then stay above the row, and touches beside the buttons work as everywhere else on the screen. The row can be styled through the element `wallpanel-screensaver-bottom-buttons`. On other dashboards the option has no effect.
+With `position: bottom` the buttons sit in a row against the bottom of the idle screen instead of in the info box. The info box and the [card at the bottom](#card-at-the-bottom) then stay above the row (the card can also be placed below it), and touches beside the buttons work as everywhere else on the screen. The row can be styled through the element `wallpanel-screensaver-bottom-buttons`. On other dashboards the option has no effect.
 
 ```yaml
 wallpanel:

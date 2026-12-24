@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.38";
+const version = "4.70.0-uberflyx.39";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -133,6 +133,7 @@ const defaultConfig = {
 	badges: [],
 	cards: [],
 	bottom_card: null,
+	bottom_card_position: "above_buttons",
 	views: [],
 	playlist: [],
 	show_cards: true,
@@ -2504,11 +2505,19 @@ function initWallpanel() {
 			if (!container || this.asleep) return;
 			this.layoutBottomButtons();
 			let scale = 1;
-			if (this.bottomCardActive && container.style.display !== "none") {
+			const isShown = this.bottomCardActive && container.style.display !== "none";
+			const isBelowButtons = isShown && config.bottom_card_position === "below_buttons";
+			if (isShown) {
 				const freeHeight =
-					container.getBoundingClientRect().bottom - this.infoBox.getBoundingClientRect().bottom - bottomCardMargin;
+					container.getBoundingClientRect().bottom -
+					this.infoBox.getBoundingClientRect().bottom -
+					bottomCardMargin -
+					(isBelowButtons ? this.bottomButtonsHeight : 0);
 				scale = getBottomCardScale(freeHeight, container.offsetHeight);
 			}
+			// Below the scene buttons, the card lifts them by its height
+			const buttonsBottom = isBelowButtons ? `${Math.round(container.offsetHeight * scale)}px` : "0px";
+			if (this.bottomButtonsBar.style.bottom !== buttonsBottom) this.bottomButtonsBar.style.bottom = buttonsBottom;
 			const transform = scale < 1 ? `scale(${scale})` : "";
 			if (container.style.transform === transform) return;
 			if (scale < 1) logger.debug(`Scaling the card at the bottom to ${scale} to fit`);
@@ -2520,9 +2529,10 @@ function initWallpanel() {
 		// the screen. Styles are only written when the height of the buttons changes.
 		layoutBottomButtons() {
 			const height = this.bottomButtonsBar?.offsetHeight || 0;
+			const cardBottom = config.bottom_card_position === "below_buttons" ? "0px" : `${height}px`;
+			if (this.bottomCardContainer.style.bottom !== cardBottom) this.bottomCardContainer.style.bottom = cardBottom;
 			if (height === this.bottomButtonsHeight) return;
 			this.bottomButtonsHeight = height;
-			this.bottomCardContainer.style.bottom = `${height}px`;
 			this.infoBoxPosY.style.height = height ? `calc(100% - ${height}px)` : "100%";
 		}
 
@@ -8785,6 +8795,41 @@ const powerCardStyles = `
 		font-weight: 500;
 		opacity: 0.75;
 	}
+	/* One quiet line with icons, in which only what needs attention has a color */
+	.compact {
+		max-width: 30em;
+		margin: 0 auto;
+		padding: 0.65em 1.75em 1.25em;
+		color: rgba(255, 255, 255, 0.65);
+		font-size: 0.9em;
+	}
+	.entries {
+		display: flex;
+		justify-content: space-between;
+	}
+	.entry {
+		display: flex;
+		align-items: center;
+		white-space: nowrap;
+	}
+	.entry ha-icon {
+		--mdc-icon-size: 1.15em;
+		display: flex;
+		margin-right: 0.3em;
+		opacity: 0.8;
+	}
+	.entry .unit {
+		font-size: 0.75em;
+		font-weight: 400;
+	}
+	.compact .battery {
+		margin-top: 0.6em;
+		padding: 0;
+	}
+	.compact .percent {
+		font-weight: 400;
+		opacity: 1;
+	}
 `;
 
 // Returns a color from red (0) over yellow to green (1).
@@ -8792,8 +8837,22 @@ function getLevelColor(level) {
 	return `hsl(${Math.round(Math.min(Math.max(level, 0), 1) * 125)}, 62%, 52%)`;
 }
 
+const powerWarningColor = "#dba03a";
+
+// Returns the battery power as a value, with an icon that tells whether it goes in or out.
+function getBatteryPower(hass, entityId) {
+	const state = hass.states[entityId];
+	if (!state) return null;
+	const { values } = getPowerView(hass, { compact: true, entity_1: entityId, name_1: "Battery" });
+	const isCharging = Number(state.state) > 0;
+	const icon = values[0].isZero ? "mdi:battery" : isCharging ? "mdi:battery-arrow-up" : "mdi:battery-arrow-down";
+	const name = values[0].isZero ? "Battery" : isCharging ? "Battery charges" : "Battery discharges";
+	return { ...values[0], text: values[0].text.replace("-", ""), icon, name };
+}
+
 // Returns the values to show. Watts are shown in kilowatts, so all values can be compared at a glance.
 function getPowerView(hass, cardConfig) {
+	const { compact } = cardConfig;
 	const values = [];
 	for (let i = 1; i <= powerValueCount; i++) {
 		const state = hass.states[cardConfig[`entity_${i}`]];
@@ -8821,9 +8880,17 @@ function getPowerView(hass, cardConfig) {
 			unit: isNaN(value) ? "" : unit,
 			isZero: !rounded,
 			percent: rounded ? Math.max(Math.round(share * 100), 1) : 0,
-			color: levels[color] || color
+			color: levels[color] || color,
+			...(compact
+				? {
+						icon: cardConfig[`icon_${i}`] || state.attributes.icon || "mdi:flash",
+						isWarning: Math.abs(value) >= (Number(cardConfig[`warn_${i}`]) || Infinity)
+					}
+				: {})
 		});
 	}
+	const batteryPower = compact && getBatteryPower(hass, cardConfig.battery_power_entity);
+	if (batteryPower) values.push(batteryPower);
 	const batteryState = hass.states[cardConfig.battery_entity]?.state;
 	const charge = batteryState ? Number(batteryState) : NaN;
 	const battery = isNaN(charge)
@@ -8831,8 +8898,14 @@ function getPowerView(hass, cardConfig) {
 		: {
 				percent: Math.round(charge),
 				segments: Math.min(Math.round((charge / 100) * powerBatterySegments), powerBatterySegments),
-				// Red up to 15%, green from 75%
-				color: getLevelColor((charge - 15) / 60)
+				// Red up to 15%, green from 75%. The quiet line only has a color for a low charge.
+				color: !compact
+					? getLevelColor((charge - 15) / 60)
+					: charge < 15
+						? getLevelColor(0)
+						: charge < 30
+							? powerWarningColor
+							: ""
 			};
 	return { values, battery };
 }
@@ -8853,7 +8926,14 @@ class WallpanelPowerCard extends HTMLElement {
 	}
 
 	static getConfigForm() {
-		const labels = { entity: "Value", name: "Name", max: "Full bar at", color: "Color" };
+		const labels = {
+			entity: "Value",
+			name: "Name",
+			max: "Full bar at",
+			color: "Color",
+			icon: "Icon in the quiet line",
+			warn: "Color in the quiet line from"
+		};
 		const schema = [];
 		for (let i = 1; i <= powerValueCount; i++) {
 			schema.push({
@@ -8866,20 +8946,26 @@ class WallpanelPowerCard extends HTMLElement {
 					{
 						name: `color_${i}`,
 						selector: { select: { mode: "dropdown", custom_value: true, options: powerColorOptions } }
-					}
+					},
+					{ name: `icon_${i}`, selector: { icon: {} } },
+					{ name: `warn_${i}`, selector: { number: { min: 0, step: "any", mode: "box" } } }
 				]
 			});
 		}
+		schema.unshift({ name: "compact", selector: { boolean: {} } });
 		schema.push({ name: "battery_entity", selector: { entity: { domain: "sensor", device_class: "battery" } } });
+		schema.push({ name: "battery_power_entity", selector: { entity: { domain: "sensor", device_class: "power" } } });
 		return {
 			schema,
 			computeLabel: (field) => {
+				if (field.name === "compact") return "Quiet line with icons instead of large values";
 				if (field.name === "battery_entity") return "Battery charge";
+				if (field.name === "battery_power_entity") return "Battery power in the quiet line, negative while discharging";
 				const [kind, number] = field.name.split("_");
 				return kind === "entity" ? `${labels.entity} ${number}` : labels[kind];
 			},
 			computeHelper: (field) =>
-				field.name.startsWith("max_") ? "In the unit of the sensor, for example 8000 for watts." : undefined
+				/^(max|warn)_/.test(field.name) ? "In the unit of the sensor, for example 8000 for watts." : undefined
 		};
 	}
 
@@ -8891,7 +8977,7 @@ class WallpanelPowerCard extends HTMLElement {
 	set hass(hass) {
 		this._hass = hass;
 		if (!this.cardConfig) return;
-		const entityIds = [this.cardConfig.battery_entity];
+		const entityIds = [this.cardConfig.battery_entity, this.cardConfig.battery_power_entity];
 		for (let i = 1; i <= powerValueCount; i++) entityIds.push(this.cardConfig[`entity_${i}`]);
 		if (haveCardInputsChanged(this, hass, entityIds)) this.render();
 	}
@@ -8911,6 +8997,15 @@ class WallpanelPowerCard extends HTMLElement {
 		};
 		const style = document.createElement("style");
 		style.textContent = powerCardStyles;
+		if (this.cardConfig.compact) {
+			const card = createElement("compact", this.createEntries(view.values, createElement));
+			// The icon of the battery is already there when its power is shown
+			if (view.battery)
+				card.append(this.createBattery(view.battery, createElement, !this.cardConfig.battery_power_entity));
+			this.shadowRoot.textContent = "";
+			this.shadowRoot.append(style, card);
+			return;
+		}
 		const values = createElement("values");
 		for (const { name, text, unit, isZero, percent, color } of view.values) {
 			const value = createElement("value", text);
@@ -8929,17 +9024,36 @@ class WallpanelPowerCard extends HTMLElement {
 		}
 		this.shadowRoot.textContent = "";
 		this.shadowRoot.append(style, values);
-		if (!view.battery) return;
-		const { percent, segments: lit, color } = view.battery;
+		if (view.battery) this.shadowRoot.append(this.createBattery(view.battery, createElement));
+	}
+
+	createEntries(values, createElement) {
+		const entries = createElement("entries");
+		for (const { name, text, unit, icon, isZero, isWarning } of values) {
+			const entry = createElement(
+				isZero ? "entry zero" : "entry",
+				createWeatherIcon(icon),
+				text,
+				createElement("unit", unit)
+			);
+			entry.setAttribute("aria-label", `${name} ${text} ${unit}`);
+			if (isWarning) entry.style.color = powerWarningColor;
+			entries.append(entry);
+		}
+		return entries;
+	}
+
+	createBattery({ percent, segments: lit, color }, createElement, hasIcon = true) {
 		const segments = createElement("segments");
 		for (let i = 0; i < powerBatterySegments; i++) {
 			const segment = createElement("segment");
-			if (i < lit) segment.style.background = color;
+			if (i < lit) segment.style.background = color || "currentColor";
 			segments.append(segment);
 		}
-		const icon = document.createElement("ha-icon");
-		icon.setAttribute("icon", "mdi:battery");
-		this.shadowRoot.append(createElement("battery", icon, segments, createElement("percent", `${percent}%`)));
+		const charge = createElement("percent", `${percent}%`);
+		if (this.cardConfig.compact) charge.style.color = color;
+		const icon = hasIcon ? [createWeatherIcon("mdi:battery")] : [];
+		return createElement("battery", ...icon, segments, charge);
 	}
 
 	getCardSize() {
@@ -9092,6 +9206,19 @@ const cardEditorFields = {
 		label: "Settings of the card at the bottom",
 		selector: { object: {} }
 	},
+	bottom_card_position: {
+		label: "Place the card at the bottom",
+		required: true,
+		selector: {
+			select: {
+				mode: "dropdown",
+				options: [
+					{ value: "above_buttons", label: "Above the scene buttons" },
+					{ value: "below_buttons", label: "Below the scene buttons" }
+				]
+			}
+		}
+	},
 	info_shift: {
 		label: "Shift the idle screen",
 		helper: "Moves the clock and cards a little every five minutes to protect the screen.",
@@ -9127,6 +9254,7 @@ const plainCardOptions = [
 	"icon",
 	"state_update_interval",
 	"display_time",
+	"bottom_card_position",
 	"info_shift",
 	"black_screen_at_night",
 	"black_screen_from",
@@ -9450,6 +9578,10 @@ class WallpanelCardEditor extends HTMLElement {
 			scene_2_show: !this.settings.scene_2,
 			scene_position: !this.settings.scene_1 && !this.settings.scene_2,
 			bottom_card: !this.settings.bottom_card,
+			bottom_card_position:
+				!this.settings.bottom_card ||
+				this.settings.scene_position !== "bottom" ||
+				(!this.settings.scene_1 && !this.settings.scene_2),
 			info_shift: Boolean(this.settings.bottom_card),
 			black_screen_from: !this.settings.black_screen_at_night,
 			black_screen_until: !this.settings.black_screen_at_night

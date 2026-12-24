@@ -288,6 +288,16 @@ test("scene buttons at the bottom of the screen work on a locked idle screen", {
   check(Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 2, "The buttons are centred");
   check(wallpanel.bottomCardContainer.style.bottom === wallpanel.bottomButtonsBar.offsetHeight + "px", "A card at the bottom sits above the buttons");
   check(wallpanel.infoBox.getBoundingClientRect().bottom < rect.top, "The info box stays clear of the buttons");
+  config.bottom_card_position = "below_buttons";
+  config.bottom_card = { type: "custom:wallpanel-power-card", compact: true };
+  wallpanel.updateBottomCard();
+  const buttonsRect = wallpanel.bottomButtonsBar.getBoundingClientRect();
+  const cardRect = wallpanel.bottomCardContainer.getBoundingClientRect();
+  check(cardRect.height > 0 && Math.abs(cardRect.bottom - innerHeight) < 1, "The card sits against the bottom of the screen");
+  check(Math.abs(buttonsRect.bottom - cardRect.top) <= 1, "The buttons sit right above it");
+  config.bottom_card = null;
+  wallpanel.updateBottomCard();
+  check(wallpanel.bottomButtonsBar.getBoundingClientRect().bottom === innerHeight, "Without the card the buttons go back down");
   tapButton();
   await wait(50);
   check(started() === 1, "The tap reaches the scene button");

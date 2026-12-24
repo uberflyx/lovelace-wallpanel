@@ -108,6 +108,7 @@ You can set the following configuration parameters for every individual Home Ass
 | info_move_interval               | Interval of movement of the info box in seconds (0 = no movement).                                     | 0          |
 | info_move_fade_duration          | Duration of the fade-in and fade-out animation of the info box in case of movement (0 = no animation). | 2.0        |
 | bottom_card                      | The configuration of one card that is shown at the bottom of the screen. The info box then starts at the top and is not shifted. See [Info Box](info-box.md#card-at-the-bottom). |            |
+| bottom_card_position             | Where the card at the bottom sits when there are scene buttons at the bottom of the screen: `above_buttons` or `below_buttons`. | above_buttons |
 | info_shift                       | Shift the info box a little every five minutes to protect the screen (possible values are: none / vertical / all). See [Info Box](info-box.md#shifting-against-screen-burn-in). | none       |
 | theme                            | Specifies the Home Assistant theme to apply to the info box. Defaults to the theme defined in the user profile. |            |
 | style                            | Additional CSS styles for WallPanel elements.                                                          | {}         |

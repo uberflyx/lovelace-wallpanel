@@ -973,6 +973,48 @@ test("more solar power and charge are greener, more power from the grid is redde
 	assert.equal(fixed.values[1].color, "#2196f3");
 });
 
+test("the quiet power line only has a color for what needs attention", () => {
+	const quietConfig = {
+		...powerConfig,
+		compact: true,
+		icon_1: "mdi:solar-power-variant",
+		warn_2: 5000,
+		battery_power_entity: "sensor.battery_power"
+	};
+	const createHass = (grid, charge, batteryPower) => {
+		const hass = createPowerHass("1544", grid, "2177", charge);
+		hass.states["sensor.battery_power"] = { state: batteryPower, attributes: { unit_of_measurement: "W" } };
+		return hass;
+	};
+	const view = (...states) => getPowerView(createHass(...states), quietConfig);
+	const { values, battery } = view("0", "36", "-940");
+	assert.deepEqual(
+		values.map(({ text, unit }) => `${text} ${unit}`),
+		["1.5 kW", "0 kW", "2.2 kW", "0.9 kW"]
+	);
+	assert.equal(values[0].icon, "mdi:solar-power-variant");
+	assert.ok(values[1].isZero && !values.some(({ isWarning }) => isWarning));
+	assert.equal(battery.color, "");
+	const getIcon = (power) => view("0", "36", power).values[3].icon;
+	assert.deepEqual(["-940", "1200", "10", "unknown"].map(getIcon), [
+		"mdi:battery-arrow-down",
+		"mdi:battery-arrow-up",
+		"mdi:battery",
+		"mdi:battery"
+	]);
+	assert.equal(view("5200", "36", "0").values[1].isWarning, true);
+	assert.notEqual(view("0", "29", "0").battery.color, "");
+	assert.equal(getHue(view("0", "14", "0").battery.color), 0);
+
+	const card = new WallpanelPowerCard();
+	card.setConfig(quietConfig);
+	card.hass = createHass("0", "36", "-940");
+	const [entries, line] = card.shadowRoot.children[1].children;
+	assert.equal(entries.children.length, 4);
+	assert.equal(line.children.length, 2, "The icon of the battery is only shown once");
+	assert.equal(line.children[0].children.filter(({ style }) => style.background).length, 9);
+});
+
 const createMusicHass = (state, attributes = {}, callService = async () => {}) => ({
 	hassUrl: (url) => `http://ha.local${url}`,
 	callService,

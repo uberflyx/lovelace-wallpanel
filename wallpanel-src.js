@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.44";
+const version = "4.70.0-uberflyx.45";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -9019,7 +9019,8 @@ class WallpanelQrCard extends HTMLElement {
 		if (!this.cardConfig || !this._hass) return;
 		const { show_while: showWhile, party_app: partyApp } = this.cardConfig;
 		const isWanted = !showWhile || isEntityOn(this._hass, showWhile);
-		if (isWanted && partyApp && this.isConnected) this.fetchText(partyApp);
+		// Also while the card is not part of the page: Home Assistant only adds it once it is not hidden
+		if (isWanted && partyApp) this.fetchText(partyApp);
 		const isShown = isWanted && Boolean(this.text);
 		this.hidden = !isShown;
 		setCardContainerVisible(this, isShown);

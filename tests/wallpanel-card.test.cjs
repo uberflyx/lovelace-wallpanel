@@ -57,6 +57,7 @@ const {
 	WallpanelSceneButtonsCard,
 	WallpanelPowerCard,
 	WallpanelMusicCard,
+	WallpanelQrCard,
 	getMusicView,
 	getQrCode,
 	getPowerView,
@@ -89,6 +90,7 @@ const {
 			WallpanelSceneButtonsCard,
 			WallpanelPowerCard,
 			WallpanelMusicCard,
+			WallpanelQrCard,
 			getMusicView,
 			getQrCode,
 			getPowerView,
@@ -1047,6 +1049,38 @@ test("QR codes are the same as those of a reference library", () => {
 	assert.equal(hash, "e4558b162677dda25d632a016077c079");
 	assert.equal(getQrCode("x".repeat(106)).length, 41);
 	assert.equal(getQrCode("x".repeat(107)), null, "The text is too long");
+});
+
+test("the code of a party is fetched when the party starts, also for a detached card", async () => {
+	const calls = [];
+	const createHass = (state) => ({
+		states: { "input_boolean.party": { state } },
+		callWS: async ({ endpoint }) => {
+			calls.push(endpoint);
+			return endpoint === "/ingress/session" ? { session: "abc" } : { ingress_url: "/api/hassio_ingress/xyz/" };
+		}
+	});
+	const { fetch, location } = globalThis;
+	globalThis.location = { protocol: "http:" };
+	globalThis.fetch = async (url) => {
+		calls.push(url);
+		return { ok: true, json: async () => "http://ma.local/?join=ABC123" };
+	};
+	try {
+		const card = new WallpanelQrCard();
+		card.isConnected = false;
+		card.setConfig({ party_app: "music", show_while: "input_boolean.party" });
+		card.hass = createHass("off");
+		assert.ok(card.hidden && !calls.length);
+		card.hass = createHass("on");
+		await settle();
+		assert.deepEqual(calls, ["/ingress/session", "/addons/music/info", "/api/hassio_ingress/xyz/api"]);
+		assert.ok(!card.hidden && card.shadowRoot);
+		card.hass = createHass("off");
+		assert.ok(card.hidden);
+	} finally {
+		Object.assign(globalThis, { fetch, location });
+	}
 });
 
 test("a lost grid is red and makes a low battery flash", () => {

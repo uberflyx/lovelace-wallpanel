@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.47";
+const version = "4.70.0-uberflyx.48";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -2969,8 +2969,7 @@ function initWallpanel() {
 		// Shows or hides the cards with the option wp_hide_while when their entity changes.
 		updateHiddenCards() {
 			for (const [container, entityId] of this.hideableCards || []) {
-				const display = isEntityOn(this.hass, entityId) ? "none" : "";
-				if (container.style.display !== display) container.style.display = display;
+				setContainerVisible(container, !isEntityOn(this.hass, entityId));
 			}
 		}
 
@@ -8120,11 +8119,69 @@ const sceneButtonStyles = `
 	}
 `;
 
-// Hides the container of a card on the idle screen, whose margin takes space as well. The card
-// can be wrapped in an element of Home Assistant.
-function setCardContainerVisible(card, isVisible) {
+// How long cards take to appear, to leave and to move to their new place, in milliseconds. Wall
+// panels are slow, so only opacity and transform are animated, and only when something changes.
+const cardFadeInTime = 600;
+const cardFadeOutTime = 300;
+const cardMoveTime = 500;
+
+function canAnimate(element) {
+	return Boolean(element.animate) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function fadeIn(element, from = 0) {
+	if (!canAnimate(element)) return;
+	element.animate({ opacity: [from, 1] }, { duration: cardFadeInTime, easing: "ease-out" });
+}
+
+// Changes the layout and lets the other cards glide to their new place.
+function moveSiblings(element, change) {
+	const siblings = [...element.parentElement.children].filter((sibling) => sibling !== element);
+	const getTop = (sibling) => sibling.getBoundingClientRect().top;
+	const tops = siblings.map(getTop);
+	change();
+	siblings.forEach((sibling, i) => {
+		const distance = tops[i] - getTop(sibling);
+		if (!distance || !sibling.offsetHeight || !tops[i]) return;
+		const transform = [`translateY(${distance}px)`, "none"];
+		sibling.animate({ transform }, { duration: cardMoveTime, easing: "ease-in-out" });
+	});
+}
+
+// Shows or hides the container of a card on the idle screen, whose margin takes space as well.
+// It fades, except when the screen is built. Afterwards onHidden is called for a hidden one.
+function setContainerVisible(container, isVisible, onHidden = () => {}) {
+	if (container.wallpanelVisible === isVisible) return;
+	const isFirst = container.wallpanelVisible === undefined;
+	container.wallpanelVisible = isVisible;
+	clearTimeout(container.wallpanelHideTimeout);
+	const apply = () => (container.style.display = isVisible ? "" : "none");
+	if (isFirst || !container.parentElement || !canAnimate(container)) {
+		apply();
+		if (!isVisible) onHidden();
+	} else if (isVisible) {
+		// It can come back while it is still fading out
+		const isFading = container.style.display !== "none";
+		const opacity = isFading ? Number(getComputedStyle(container).opacity) : 0;
+		container.getAnimations().forEach((animation) => animation.cancel());
+		moveSiblings(container, apply);
+		fadeIn(container, opacity);
+	} else {
+		container.animate({ opacity: [1, 0] }, { duration: cardFadeOutTime, easing: "ease-in", fill: "forwards" });
+		container.wallpanelHideTimeout = setTimeout(() => {
+			moveSiblings(container, apply);
+			container.getAnimations().forEach((animation) => animation.cancel());
+			onHidden();
+		}, cardFadeOutTime);
+	}
+}
+
+// Shows or hides a card and its container. Home Assistant can wrap the card in an element, which
+// drops a hidden card at once, so the card itself is only hidden once it has faded out.
+function setCardVisible(card, isVisible) {
 	const container = card.closest?.(".wp-card");
-	if (container) container.style.display = isVisible ? "" : "none";
+	if (isVisible || !container) card.hidden = !isVisible;
+	if (container) setContainerVisible(container, isVisible, () => (card.hidden = true));
 }
 
 function isEntityOn(hass, entityId) {
@@ -8268,10 +8325,11 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 		if (!this.cardConfig || !this._hass) return;
 		const buttons = getSceneButtons(this._hass, this.cardConfig);
 		// Without buttons the card takes no space, also not its container on the idle screen
-		this.hidden = !buttons.length;
-		setCardContainerVisible(this, buttons.length > 0);
+		setCardVisible(this, buttons.length > 0);
 		const rendered = JSON.stringify(buttons);
-		if (rendered === this.rendered) return;
+		// The last buttons stay while they fade out
+		if (rendered === this.rendered || (!buttons.length && this.rendered)) return;
+		const isChange = Boolean(this.rendered);
 		this.rendered = rendered;
 		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
 		const style = document.createElement("style");
@@ -8300,6 +8358,7 @@ class WallpanelSceneButtonsCard extends HTMLElement {
 		}
 		this.shadowRoot.textContent = "";
 		this.shadowRoot.append(style, container);
+		if (isChange) fadeIn(container);
 	}
 
 	run(button, iconElement, icon, entityId) {
@@ -8375,15 +8434,9 @@ const musicCardStyles = `
 		display: block;
 		font-size: 16px;
 		color: var(--primary-text-color);
-		animation: appear 0.5s ease-out;
 	}
 	:host([hidden]) {
 		display: none;
-	}
-	@keyframes appear {
-		from {
-			opacity: 0;
-		}
 	}
 	.music {
 		display: flex;
@@ -8617,8 +8670,11 @@ class WallpanelMusicCard extends HTMLElement {
 		const image = document.createElement("img");
 		image.setAttribute("alt", "");
 		image.addEventListener("load", () => image.classList.add("loaded"));
+		const oldImage = document.createElement("img");
+		oldImage.setAttribute("alt", "");
 		const elements = {
 			image,
+			oldImage,
 			title: createElement("title"),
 			artist: createElement("artist"),
 			play: createButton("mdi:pause", "Pause", (button) => this.playOrPause(button)),
@@ -8635,7 +8691,7 @@ class WallpanelMusicCard extends HTMLElement {
 			style,
 			createElement(
 				"music",
-				createElement("art", createWeatherIcon("mdi:music"), image),
+				createElement("art", createWeatherIcon("mdi:music"), oldImage, image),
 				createElement("side", createElement("song", elements.title, elements.artist), elements.controls)
 			)
 		);
@@ -8654,24 +8710,21 @@ class WallpanelMusicCard extends HTMLElement {
 		if (isMusicPlaying(this._hass.states[entity])) this.playedAt = Date.now();
 		const view = getMusicView(this._hass, entity, Date.now(), this.playedAt);
 		// Without music the card takes no space, also not its container on the idle screen
-		this.hidden = !view;
-		setCardContainerVisible(this, Boolean(view));
+		setCardVisible(this, Boolean(view));
 		const shown = view && { ...view, ...this.expected };
 		const previous = this.shown || {};
 		this.shown = shown;
 		if (!shown) return;
 		if (!this.elements) this.createElements();
-		const { image, title, artist, play, next, quieter, louder } = this.elements;
+		const { title, artist, play, next, quieter, louder } = this.elements;
 		const change = (key, write) => {
 			if (shown[key] !== previous[key]) write(shown[key]);
 		};
+		const isNewSong = previous.title !== undefined && shown.title !== previous.title;
 		change("title", (text) => (title.textContent = text));
 		change("artist", (text) => (artist.textContent = text));
-		change("picture", (picture) => {
-			image.classList.remove("loaded");
-			if (picture) image.setAttribute("src", picture);
-			else image.removeAttribute("src");
-		});
+		if (isNewSong) [title, artist].forEach((element) => fadeIn(element));
+		change("picture", (picture) => this.changePicture(picture));
 		change("isPlaying", (isPlaying) => {
 			play.children[0].setAttribute("icon", isPlaying ? "mdi:pause" : "mdi:play");
 			play.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
@@ -8680,6 +8733,23 @@ class WallpanelMusicCard extends HTMLElement {
 		change("volume", (percent) => {
 			quieter.style.display = louder.style.display = percent === null ? "none" : "";
 		});
+	}
+
+	// Fades the new cover in over the old one.
+	changePicture(picture) {
+		const { image, oldImage } = this.elements;
+		const source = image.getAttribute("src");
+		if (source && image.classList.contains("loaded")) {
+			oldImage.setAttribute("src", source);
+			oldImage.classList.add("loaded");
+		}
+		image.classList.remove("loaded");
+		if (picture) {
+			image.setAttribute("src", picture);
+		} else {
+			image.removeAttribute("src");
+			oldImage.classList.remove("loaded");
+		}
 	}
 
 	// Shows what a touch asked for right away, the player can take a second to follow.
@@ -9050,8 +9120,7 @@ class WallpanelQrCard extends HTMLElement {
 		if (isWanted && partyApp) this.fetchText(partyApp);
 		const codes = isWanted ? this.getCodes() : [];
 		const isShown = codes.length > 0;
-		this.hidden = !isShown;
-		setCardContainerVisible(this, isShown);
+		setCardVisible(this, isShown);
 		if (isShown) this.render(codes);
 	}
 

@@ -364,6 +364,13 @@ test("a card can be hidden while an entity is on", { skip }, () => {
   ha.hass.states["input_boolean.party"] = { state: "off" };
   wallpanel.updateHiddenCards();
   check(container.offsetHeight > 0, "The card comes back");
+  ha.hass.states["input_boolean.party"] = { state: "on" };
+  wallpanel.updateHiddenCards();
+  await wait(100);
+  ha.hass.states["input_boolean.party"] = { state: "off" };
+  wallpanel.updateHiddenCards();
+  await wait(700);
+  check(container.offsetHeight > 0 && getComputedStyle(container).opacity === "1", "It stays when it was about to leave");
 `
 	]);
 });
@@ -412,6 +419,8 @@ test("the music controls work on a locked idle screen, the cover does not", { sk
   const container = card.closest(".wp-card");
   check(container.offsetHeight > 0, "The card takes space while there is music");
   card.hass = { ...ha.hass, states: {} };
+  check(container.offsetHeight > 0 && !card.hidden, "It fades out first");
+  await wait(400);
   check(container.offsetHeight === 0, "Without music it takes none");
 `
 	]);

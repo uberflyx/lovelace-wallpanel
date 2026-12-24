@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.37";
+const version = "4.70.0-uberflyx.38";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8084,6 +8084,11 @@ const sceneButtonStyles = `
 	}
 `;
 
+// Names such as "indigo" are colors of the Home Assistant theme.
+function getCssColor(color) {
+	return /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color;
+}
+
 // Returns the buttons to show: the chosen scenes and scripts that exist and whose time of
 // day fits. It is dark while the sun is below the horizon.
 function getSceneButtons(hass, cardConfig) {
@@ -8101,8 +8106,7 @@ function getSceneButtons(hass, cardConfig) {
 			entityId,
 			name: cardConfig[`name_${i}`] || state.attributes.friendly_name || entityId,
 			icon: cardConfig[`icon_${i}`] || state.attributes.icon || defaultIcon,
-			// Names such as "indigo" are colors of the Home Assistant theme
-			...(color ? { color: /^[a-z-]+$/.test(color) ? `var(--${color}-color, ${color})` : color } : {})
+			...(color ? { color: getCssColor(color) } : {})
 		});
 	}
 	return buttons;
@@ -8396,36 +8400,25 @@ const musicCardStyles = `
 		gap: 0.5em;
 		pointer-events: auto;
 	}
-	.volume {
-		display: flex;
-		align-items: center;
-		margin-left: auto;
-	}
-	.controls button,
-	.volume {
-		box-sizing: border-box;
-		height: 2.5em;
-		border: 1px solid rgba(255, 255, 255, 0.16);
-		border-radius: 0.85em;
-		background: rgba(255, 255, 255, 0.1);
-	}
 	button {
 		position: relative;
 		display: flex;
+		flex: 1 1 0;
 		align-items: center;
 		justify-content: center;
-		width: 3.1em;
+		box-sizing: border-box;
+		min-width: 0;
+		max-width: 6em;
+		height: 2.5em;
 		padding: 0;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 0.85em;
+		background: rgba(255, 255, 255, 0.1);
 		color: inherit;
 		font: inherit;
 		cursor: pointer;
 		-webkit-tap-highlight-color: transparent;
 		transition: transform 0.14s ease-out;
-	}
-	.volume button {
-		width: 2.9em;
-		border-color: transparent;
-		background: none;
 	}
 	/* A layer that lights up a button when it is pressed, and is red when it failed */
 	button::before {
@@ -8468,16 +8461,6 @@ const musicCardStyles = `
 	button ha-icon {
 		--mdc-icon-size: 1.5em;
 		display: flex;
-	}
-	.volume ha-icon {
-		--mdc-icon-size: 1.25em;
-	}
-	.level {
-		min-width: 1.7em;
-		font-size: 0.8em;
-		font-weight: 500;
-		text-align: center;
-		opacity: 0.8;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		:host {
@@ -8533,8 +8516,11 @@ class WallpanelMusicCard extends HTMLElement {
 
 	static getConfigForm() {
 		return {
-			schema: [{ name: "entity", required: true, selector: { entity: { domain: "media_player" } } }],
-			computeLabel: () => "Media player"
+			schema: [
+				{ name: "entity", required: true, selector: { entity: { domain: "media_player" } } },
+				{ name: "color", selector: { ui_color: {} } }
+			],
+			computeLabel: (field) => (field.name === "color" ? "Color of the buttons" : "Media player")
 		};
 	}
 
@@ -8547,6 +8533,7 @@ class WallpanelMusicCard extends HTMLElement {
 	setConfig(cardConfig) {
 		if (!cardConfig.entity) throw new Error("Choose a media player");
 		this.cardConfig = cardConfig;
+		this.updateColor();
 		this.update();
 	}
 
@@ -8586,16 +8573,12 @@ class WallpanelMusicCard extends HTMLElement {
 			artist: createElement("artist"),
 			play: createButton("mdi:pause", "Pause", (button) => this.playOrPause(button)),
 			next: createButton("mdi:skip-next", "Next song", (button) => this.callService(button, "media_next_track")),
-			level: createElement("level")
+			quieter: createButton("mdi:volume-minus", "Quieter", (button) => this.changeVolume(button, -musicVolumeStep)),
+			louder: createButton("mdi:volume-plus", "Louder", (button) => this.changeVolume(button, musicVolumeStep))
 		};
-		elements.volume = createElement(
-			"volume",
-			createButton("mdi:minus", "Quieter", (button) => this.changeVolume(button, -musicVolumeStep)),
-			elements.level,
-			createButton("mdi:plus", "Louder", (button) => this.changeVolume(button, musicVolumeStep))
-		);
-		const controls = createElement("controls", elements.play, elements.next, elements.volume);
-		controls.dataset.wallpanelAction = "music";
+		const { play, next, quieter, louder } = elements;
+		elements.controls = createElement("controls", play, next, quieter, louder);
+		elements.controls.dataset.wallpanelAction = "music";
 		const style = document.createElement("style");
 		style.textContent = musicCardStyles;
 		this.shadowRoot.append(
@@ -8603,10 +8586,16 @@ class WallpanelMusicCard extends HTMLElement {
 			createElement(
 				"music",
 				createElement("art", createWeatherIcon("mdi:music"), image),
-				createElement("side", createElement("song", elements.title, elements.artist), controls)
+				createElement("side", createElement("song", elements.title, elements.artist), elements.controls)
 			)
 		);
 		this.elements = elements;
+		this.updateColor();
+	}
+
+	updateColor() {
+		const { color } = this.cardConfig;
+		if (this.elements) this.elements.controls.style.color = color ? getCssColor(color) : "";
 	}
 
 	update() {
@@ -8622,7 +8611,7 @@ class WallpanelMusicCard extends HTMLElement {
 		this.shown = shown;
 		if (!shown) return;
 		if (!this.elements) this.createElements();
-		const { image, title, artist, play, next, volume, level } = this.elements;
+		const { image, title, artist, play, next, quieter, louder } = this.elements;
 		const change = (key, write) => {
 			if (shown[key] !== previous[key]) write(shown[key]);
 		};
@@ -8639,8 +8628,7 @@ class WallpanelMusicCard extends HTMLElement {
 		});
 		change("hasNext", (hasNext) => (next.style.display = hasNext ? "" : "none"));
 		change("volume", (percent) => {
-			volume.style.display = percent === null ? "none" : "";
-			level.textContent = `${percent}`;
+			quieter.style.display = louder.style.display = percent === null ? "none" : "";
 		});
 	}
 

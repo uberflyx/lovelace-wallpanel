@@ -1024,15 +1024,15 @@ test("the music controls answer at once and send quick volume touches as one cha
 	const callService = async (domain, service, data) => calls.push([service, data]);
 	const entity_id = "media_player.hifi";
 	const card = new WallpanelMusicCard();
-	card.setConfig({ entity: entity_id });
+	card.setConfig({ entity: entity_id, color: "purple" });
 	card.hass = createMusicHass("off", {}, callService);
 	assert.ok(card.hidden && !card.shadowRoot, "Without music there is no card");
 	card.hass = createMusicHass("playing", {}, callService);
-	const { play, next, level, volume, title } = card.elements;
+	const { play, next, quieter, louder, title, controls } = card.elements;
 	const press = (button) => button.listeners.click();
-	const [quieter, , louder] = volume.children;
 	assert.equal(card.hidden, false);
-	assert.deepEqual([title.children[0], level.children[0]], ["Song", "47"]);
+	assert.equal(title.children[0], "Song");
+	assert.equal(controls.style.color, "var(--purple-color, purple)");
 	press(play);
 	assert.equal(play.children[0].attributes.icon, "mdi:play");
 	press(next);
@@ -1044,16 +1044,18 @@ test("the music controls answer at once and send quick volume touches as one cha
 	press(louder);
 	press(quieter);
 	press(louder);
-	assert.equal(level.children[0], "57");
 	assert.equal(calls.length, 0);
 	t.mock.timers.tick(300);
 	assert.deepEqual(calls.splice(0), [["volume_set", { entity_id, volume_level: 0.57 }]]);
 	t.mock.timers.tick(4000);
-	assert.equal(level.children[0], "47", "Without an answer the card shows the state of the player again");
-	assert.equal(play.children[0].attributes.icon, "mdi:pause");
+	assert.equal(play.children[0].attributes.icon, "mdi:pause", "Without an answer the card shows the player's state");
 	card.hass = createMusicHass("playing", { volume_level: 0.98 }, callService);
 	press(louder);
-	assert.equal(level.children[0], "100");
+	t.mock.timers.tick(300);
+	assert.equal(calls[0][1].volume_level, 1);
+	t.mock.timers.tick(4000);
+	card.hass = createMusicHass("playing", { volume_level: undefined }, callService);
+	assert.deepEqual([quieter.style.display, louder.style.display], ["none", "none"]);
 });
 
 test("a music control that fails turns red and takes its change back", async () => {

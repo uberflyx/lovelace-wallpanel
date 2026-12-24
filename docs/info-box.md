@@ -253,9 +253,12 @@ wallpanel:
 | `text` | The text or address to show, up to 106 characters. | |
 | `party_app` | The slug of the Music Assistant app, instead of a text. Its Party plugin must have guest access enabled. The card asks for the address with the Home Assistant user that is signed in and renews it every ten minutes. | |
 | `title` | Text below the code. | |
+| `wifi_ssid` | Name of a Wi-Fi. Adds a second code, with which phones join it. | |
+| `wifi_password_entity` | A text helper (input_text) with the password of the Wi-Fi. The code of the Wi-Fi is not shown while it is empty. Leave the option out for a Wi-Fi without a password. | |
+| `wifi_title` | Text below the code of the Wi-Fi. | |
 | `show_while` | The card is only shown while this entity is on. | |
 
-Anybody who sees the code can join the party until it expires.
+Anybody who sees the codes can join the Wi-Fi, and the party until its code expires.
 
 ### Hide a card
 With the option `wp_hide_while` a card of the info box is hidden while an entity is on or playing, for example to make room for another card.

@@ -60,6 +60,7 @@ const {
 	WallpanelQrCard,
 	getMusicView,
 	getQrCode,
+	getWifiText,
 	getPowerView,
 	getSceneButtons,
 	readSettings,
@@ -93,6 +94,7 @@ const {
 			WallpanelQrCard,
 			getMusicView,
 			getQrCode,
+			getWifiText,
 			getPowerView,
 			getSceneButtons,
 			readSettings,
@@ -1049,6 +1051,25 @@ test("QR codes are the same as those of a reference library", () => {
 	assert.equal(hash, "e4558b162677dda25d632a016077c079");
 	assert.equal(getQrCode("x".repeat(106)).length, 41);
 	assert.equal(getQrCode("x".repeat(107)), null, "The text is too long");
+});
+
+test("the code of a Wi-Fi waits for its password and escapes special characters", () => {
+	const get = (state, cardConfig = { wifi_ssid: "Home", wifi_password_entity: "input_text.wifi" }) =>
+		getWifiText({ states: { "input_text.wifi": { state } } }, cardConfig);
+	assert.equal(get("secret"), "WIFI:T:WPA;S:Home;P:secret;;");
+	assert.equal(get('a;b:c\\"'), 'WIFI:T:WPA;S:Home;P:a\\;b\\:c\\\\\\";;');
+	for (const state of ["", "unknown", "unavailable"]) assert.equal(get(state), null);
+	assert.equal(get("", { wifi_ssid: "Guests" }), "WIFI:T:nopass;S:Guests;;");
+	assert.equal(get("secret", {}), null);
+
+	const card = new WallpanelQrCard();
+	card.setConfig({ text: "https://ha.local", wifi_ssid: "Home", wifi_password_entity: "input_text.wifi" });
+	const show = (state) => {
+		card.hass = { states: { "input_text.wifi": { state } } };
+		return card.shadowRoot.children[1].children.length;
+	};
+	assert.equal(show(""), 1);
+	assert.equal(show("secret"), 2, "The code appears once the password is entered");
 });
 
 test("the code of a party is fetched when the party starts, also for a detached card", async () => {

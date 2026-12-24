@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.46";
+const version = "4.70.0-uberflyx.47";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8776,16 +8776,23 @@ const qrCardStyles = `
 	:host([hidden]) {
 		display: none;
 	}
+	.codes {
+		display: flex;
+		justify-content: center;
+		gap: 1.25em;
+	}
 	.qr {
 		display: flex;
+		flex: 0 1 14em;
 		flex-direction: column;
+		min-width: 0;
 		align-items: center;
 		gap: 0.7em;
 		text-align: center;
 	}
 	svg {
-		width: 14em;
-		height: 14em;
+		display: block;
+		width: 100%;
 		border-radius: 0.8em;
 		background: #ffffff;
 	}
@@ -8954,6 +8961,16 @@ function getQrCode(text) {
 	return rows;
 }
 
+// Returns the text of a code with which phones join a Wi-Fi, or null while it is not complete.
+function getWifiText(hass, { wifi_ssid: ssid, wifi_password_entity: passwordEntity }) {
+	if (!ssid) return null;
+	const escape = (value) => String(value).replace(/[\\;,:"]/g, "\\$&");
+	if (!passwordEntity) return `WIFI:T:nopass;S:${escape(ssid)};;`;
+	const password = hass.states[passwordEntity]?.state;
+	if (!password || ["unknown", "unavailable"].includes(password)) return null;
+	return `WIFI:T:WPA;S:${escape(ssid)};P:${escape(password)};;`;
+}
+
 // Returns the address at which guests join the party of Music Assistant. It is asked through
 // Home Assistant, with the user that is signed in.
 async function fetchPartyUrl(hass, app) {
@@ -8986,6 +9003,9 @@ class WallpanelQrCard extends HTMLElement {
 			text: "Text or address",
 			party_app: "Or the Music Assistant app, for its party",
 			title: "Text below the code",
+			wifi_ssid: "Also a code to join this Wi-Fi",
+			wifi_password_entity: "Text helper with the password of the Wi-Fi",
+			wifi_title: "Text below the code of the Wi-Fi",
 			show_while: "Only while this is on"
 		};
 		return {
@@ -8993,6 +9013,9 @@ class WallpanelQrCard extends HTMLElement {
 				{ name: "text", selector: { text: {} } },
 				{ name: "party_app", selector: { addon: {} } },
 				{ name: "title", selector: { text: {} } },
+				{ name: "wifi_ssid", selector: { text: {} } },
+				{ name: "wifi_password_entity", selector: { entity: { domain: "input_text" } } },
+				{ name: "wifi_title", selector: { text: {} } },
 				{ name: "show_while", selector: { entity: {} } }
 			],
 			computeLabel: (field) => labels[field.name]
@@ -9000,7 +9023,9 @@ class WallpanelQrCard extends HTMLElement {
 	}
 
 	setConfig(cardConfig) {
-		if (!cardConfig.text && !cardConfig.party_app) throw new Error("Enter a text or choose the Music Assistant app");
+		if (!cardConfig.text && !cardConfig.party_app && !cardConfig.wifi_ssid) {
+			throw new Error("Enter a text or a Wi-Fi, or choose the Music Assistant app");
+		}
 		this.cardConfig = cardConfig;
 		this.text = cardConfig.text;
 		this.update();
@@ -9008,7 +9033,9 @@ class WallpanelQrCard extends HTMLElement {
 
 	set hass(hass) {
 		this._hass = hass;
-		if (this.cardConfig && haveCardInputsChanged(this, hass, [this.cardConfig.show_while])) this.update();
+		if (!this.cardConfig) return;
+		const { show_while: showWhile, wifi_password_entity: passwordEntity } = this.cardConfig;
+		if (haveCardInputsChanged(this, hass, [showWhile, passwordEntity])) this.update();
 	}
 
 	connectedCallback() {
@@ -9021,10 +9048,11 @@ class WallpanelQrCard extends HTMLElement {
 		const isWanted = !showWhile || isEntityOn(this._hass, showWhile);
 		// Also while the card is not part of the page: Home Assistant only adds it once it is not hidden
 		if (isWanted && partyApp) this.fetchText(partyApp);
-		const isShown = isWanted && Boolean(this.text);
+		const codes = isWanted ? this.getCodes() : [];
+		const isShown = codes.length > 0;
 		this.hidden = !isShown;
 		setCardContainerVisible(this, isShown);
-		if (isShown) this.render();
+		if (isShown) this.render(codes);
 	}
 
 	async fetchText(partyApp) {
@@ -9041,23 +9069,41 @@ class WallpanelQrCard extends HTMLElement {
 		this.update();
 	}
 
-	render() {
-		if (this.rendered === this.text) return;
-		this.rendered = this.text;
+	// Returns the codes to show: the Wi-Fi first, guests need it to open the other one.
+	getCodes() {
+		const { title, wifi_title: wifiTitle } = this.cardConfig;
+		const codes = [
+			{ text: getWifiText(this._hass, this.cardConfig), title: wifiTitle },
+			{ text: this.text, title }
+		];
+		return codes.filter(({ text }) => text && getQrCode(text));
+	}
+
+	render(codes) {
+		const rendered = JSON.stringify(codes);
+		if (this.rendered === rendered) return;
+		this.rendered = rendered;
 		if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-		const rows = getQrCode(this.text) || [];
-		// The code needs a light border of four modules
-		const size = rows.length + 8;
-		const path = rows.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join("");
 		const style = document.createElement("style");
 		style.textContent = qrCardStyles;
 		const container = document.createElement("div");
-		container.className = "qr";
-		container.innerHTML = `<svg viewBox="0 0 ${size} ${size}" role="img" shape-rendering="crispEdges"><path fill="#000000" d="${path}"></path></svg>`;
-		const title = document.createElement("div");
-		title.className = "title";
-		title.textContent = this.cardConfig.title || "";
-		if (this.cardConfig.title) container.append(title);
+		container.className = "codes";
+		for (const { text, title } of codes) {
+			const rows = getQrCode(text);
+			// The code needs a light border of four modules
+			const size = rows.length + 8;
+			const path = rows.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join("");
+			const code = document.createElement("div");
+			code.className = "qr";
+			code.innerHTML = `<svg viewBox="0 0 ${size} ${size}" role="img" shape-rendering="crispEdges"><path fill="#000000" d="${path}"></path></svg>`;
+			if (title) {
+				const label = document.createElement("div");
+				label.className = "title";
+				label.textContent = title;
+				code.append(label);
+			}
+			container.append(code);
+		}
 		this.shadowRoot.textContent = "";
 		this.shadowRoot.append(style, container);
 	}

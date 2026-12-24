@@ -3,7 +3,7 @@
  * Released under the GNU General Public License v3.0
  */
 
-const version = "4.70.0-uberflyx.45";
+const version = "4.70.0-uberflyx.46";
 const mediaLoadRetryDelay = 1000;
 const mediaListRetryDelay = 3000;
 const mediaListRateLimitRetryDelay = 60000;
@@ -8957,10 +8957,10 @@ function getQrCode(text) {
 // Returns the address at which guests join the party of Music Assistant. It is asked through
 // Home Assistant, with the user that is signed in.
 async function fetchPartyUrl(hass, app) {
-	const call = (endpoint, method) => hass.callWS({ type: "supervisor/api", endpoint, method });
+	// These commands are open to every user that may open the app, not only to administrators
 	const [{ session }, { ingress_url: ingressUrl }] = await Promise.all([
-		call("/ingress/session", "post"),
-		call(`/addons/${app}/info`, "get")
+		hass.callWS({ type: "supervisor/ingress/session", slug: app }),
+		hass.callWS({ type: "supervisor/ingress/info", slug: app })
 	]);
 	const secure = location.protocol === "https:" ? ";Secure" : "";
 	document.cookie = `ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${secure}`;

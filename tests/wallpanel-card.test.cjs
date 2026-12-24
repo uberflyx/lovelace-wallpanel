@@ -1055,9 +1055,11 @@ test("the code of a party is fetched when the party starts, also for a detached 
 	const calls = [];
 	const createHass = (state) => ({
 		states: { "input_boolean.party": { state } },
-		callWS: async ({ endpoint }) => {
-			calls.push(endpoint);
-			return endpoint === "/ingress/session" ? { session: "abc" } : { ingress_url: "/api/hassio_ingress/xyz/" };
+		callWS: async ({ type: command, slug }) => {
+			calls.push(`${command} ${slug}`);
+			return command === "supervisor/ingress/session"
+				? { session: "abc" }
+				: { ingress_url: "/api/hassio_ingress/xyz/" };
 		}
 	});
 	const { fetch, location } = globalThis;
@@ -1074,7 +1076,11 @@ test("the code of a party is fetched when the party starts, also for a detached 
 		assert.ok(card.hidden && !calls.length);
 		card.hass = createHass("on");
 		await settle();
-		assert.deepEqual(calls, ["/ingress/session", "/addons/music/info", "/api/hassio_ingress/xyz/api"]);
+		assert.deepEqual(calls, [
+			"supervisor/ingress/session music",
+			"supervisor/ingress/info music",
+			"/api/hassio_ingress/xyz/api"
+		]);
 		assert.ok(!card.hidden && card.shadowRoot);
 		card.hass = createHass("off");
 		assert.ok(card.hidden);

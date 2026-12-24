@@ -842,7 +842,7 @@ test("a scene button starts its scene and shows that it did", async () => {
 	const card = new WallpanelSceneButtonsCard();
 	const container = new Element();
 	container.classList = { contains: (name) => name === "wp-card" };
-	card.parentElement = container;
+	card.closest = () => container;
 	card.setConfig({ entity_1: "scene.evening", entity_2: "script.goodnight", show_2: "dark" });
 	card.hass = {
 		states: { "sun.sun": { state: "above_horizon" }, "scene.evening": { attributes: { friendly_name: "Evening" } } },
